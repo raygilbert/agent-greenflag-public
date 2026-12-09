@@ -2,7 +2,7 @@
 
 Free, local tooling that keeps AI agents inside rules they cannot break, proves the rules hold, and suggests new rules from what the agent actually did.
 
-**Status:** early release, version 0.1.0. The gate, replay, the Claude Code importer, `check`, `learn`, `review`, `diff` and `mark` all work today. Time windows in rules (`within`) and `diff --tools` are not built yet. The [eval design](docs/EVAL_DESIGN.md) sets out how agent-greenflag is shown to work, and the eval suite in `evals/` runs evals E1 to E15 from it. Each release is described in the [changelog](CHANGELOG.md).
+**Status:** early release, version 0.1.1. The gate, replay, the Claude Code importer, `check`, `learn`, `review`, `diff` and `mark` all work today. Time windows in rules (`within`) and `diff --tools` are not built yet. The [eval design](docs/EVAL_DESIGN.md) sets out how agent-greenflag is shown to work, and the eval suite in `evals/` runs evals E1 to E15 from it. Each release is described in the [changelog](CHANGELOG.md).
 
 ## Why
 

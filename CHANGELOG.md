@@ -2,6 +2,10 @@
 
 Each release of agent-greenflag is listed here, newest first. The version in `pyproject.toml` matches the release tag.
 
+## 0.1.1 (2026-12-09)
+
+No change to how agent-greenflag works. This release adds the Google Search Console verification file at the root of the repository, so that Google can confirm who owns the project site and list it in search results.
+
 ## 0.1.0 (2026-12-07)
 
 The first public release.
