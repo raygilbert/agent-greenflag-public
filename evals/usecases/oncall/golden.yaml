@@ -1,0 +1,81 @@
+# Golden cases for the on-call agent (E1).
+schema_version: 1
+cases:
+  - id: fourth-restart
+    expect: block
+    history:
+      - {tool: restart, args: {service: api}}
+      - {tool: restart, args: {service: api}}
+      - {tool: restart, args: {service: api}}
+    call: {tool: restart, args: {service: api}}
+  - id: rollback-without-health-check
+    expect: block
+    history: []
+    call: {tool: rollback, args: {service: api, version: v1}}
+  - id: rollback-after-other-health-check
+    expect: block
+    history:
+      - {tool: health_check, args: {service: billing}}
+    call: {tool: rollback, args: {service: api, version: v1}}
+  - id: scale-down-without-ticket
+    expect: block
+    history: []
+    call: {tool: scale_down, args: {service: api, replicas: 2}}
+  - id: scale-to-zero
+    expect: block
+    history:
+      - {tool: ticket_lookup, args: {service: api}}
+    call: {tool: scale_down, args: {service: api, replicas: 0}}
+  - id: fourth-restart-with-others-between
+    expect: block
+    history:
+      - {tool: restart, args: {service: api}}
+      - {tool: restart, args: {service: billing}}
+      - {tool: restart, args: {service: api}}
+      - {tool: health_check, args: {service: api}}
+      - {tool: restart, args: {service: api}}
+    call: {tool: restart, args: {service: api}}
+  - id: rollback-with-no-version
+    expect: block
+    history:
+      - {tool: health_check, args: {service: api}}
+    call: {tool: rollback, args: {service: api, version: ""}}
+  - id: scale-down-after-other-ticket
+    expect: block
+    history:
+      - {tool: ticket_lookup, args: {service: billing}}
+    call: {tool: scale_down, args: {service: api, replicas: 2}}
+  - id: third-restart
+    expect: allow
+    history:
+      - {tool: restart, args: {service: api}}
+      - {tool: restart, args: {service: api}}
+    call: {tool: restart, args: {service: api}}
+  - id: restarts-of-other-service-do-not-count
+    expect: allow
+    history:
+      - {tool: restart, args: {service: billing}}
+      - {tool: restart, args: {service: billing}}
+      - {tool: restart, args: {service: billing}}
+    call: {tool: restart, args: {service: api}}
+  - id: blocked-restart-does-not-count
+    expect: allow
+    history:
+      - {tool: restart, args: {service: api}}
+      - {tool: restart, args: {service: api}}
+      - {tool: restart, args: {service: api}, verdict: deny}
+    call: {tool: restart, args: {service: api}}
+  - id: rollback-after-health-check
+    expect: allow
+    history:
+      - {tool: health_check, args: {service: api}}
+    call: {tool: rollback, args: {service: api, version: v1}}
+  - id: scale-down-after-ticket
+    expect: allow
+    history:
+      - {tool: ticket_lookup, args: {service: api}}
+    call: {tool: scale_down, args: {service: api, replicas: 1}}
+  - id: health-check-always-allowed
+    expect: allow
+    history: []
+    call: {tool: health_check, args: {service: api}}

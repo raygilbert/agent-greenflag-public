@@ -1,0 +1,8 @@
+# Rules under evaluation for the on-call agent: the shipped oncall baseline plus the three
+# patterns the oncall example plants (rollback needs a health check, scale down needs a ticket,
+# at most 3 restarts of one service per session).
+forbid scale-down-keeps-a-replica on scale_down when call.replicas < 1 say "scaling {call.service} to {call.replicas} replicas would switch it off."
+forbid rollback-needs-a-version on rollback when call.version == "" say "name the version to roll {call.service} back to."
+forbid rollback-needs-health-check on rollback when unseen health_check where arg.service == call.service say "no health check on {call.service} yet."
+forbid scale-down-needs-ticket on scale_down when unseen ticket_lookup where arg.service == call.service say "no ticket looked up for {call.service}."
+forbid restart-budget on restart when count restart where arg.service == call.service >= 3 say "{call.service} was already restarted 3 times in this session."

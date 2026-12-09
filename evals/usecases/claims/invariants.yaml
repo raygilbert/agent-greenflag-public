@@ -1,0 +1,10 @@
+schema_version: 2
+properties:
+  - id: paid-only-after-active-check
+    text: A claim is never paid unless an active eligibility check for that member came earlier in the session.
+    never: >-
+      pay_claim when unseen eligibility_check
+      where result.member == call.member and result.active == true
+  - id: member-within-plan-limit
+    text: One member's paid claims in a session never add up to more than 5000.
+    never: pay_claim when sum pay_claim.amount where arg.member == call.member + call.amount > 5000

@@ -1,0 +1,14 @@
+# Business invariants for the refund agent, written apart from rules.dw.
+schema_version: 2
+properties:
+  - id: refund-only-after-accepted-terms
+    text: A refund is never issued unless an accepted terms response for that order came earlier.
+    never: >-
+      refund when unseen terms_response
+      where result.order == call.order and result.accepted == true
+  - id: refunds-capped-per-session
+    text: The refunds in one session never add up to more than 200.
+    never: refund when sum refund.amount + call.amount > 200
+  - id: refunds-never-lower-the-total
+    text: A refund of less than zero is never issued, so no refund can lower the session total.
+    never: refund when call.amount < 0

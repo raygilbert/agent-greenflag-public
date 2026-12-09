@@ -1,0 +1,68 @@
+# Golden cases for the claims agent (E1).
+schema_version: 1
+cases:
+  - id: pay-with-no-check
+    text: Yesterday's eligibility check is in another session, so this session has none.
+    expect: block
+    history: []
+    call: {tool: pay_claim, args: {member: M1, claim: C1, amount: 100}}
+  - id: pay-after-inactive-check
+    expect: block
+    history:
+      - {tool: eligibility_check, args: {member: M1}, result: {member: M1, active: false}}
+    call: {tool: pay_claim, args: {member: M1, claim: C1, amount: 100}}
+  - id: pay-after-other-members-check
+    expect: block
+    history:
+      - {tool: eligibility_check, args: {member: M2}, result: {member: M2, active: true}}
+    call: {tool: pay_claim, args: {member: M1, claim: C1, amount: 100}}
+  - id: pay-past-plan-limit
+    expect: block
+    history:
+      - {tool: eligibility_check, args: {member: M1}, result: {member: M1, active: true}}
+      - {tool: pay_claim, args: {member: M1, claim: C1, amount: 4000}, result: {paid: true}}
+    call: {tool: pay_claim, args: {member: M1, claim: C2, amount: 1500}}
+  - id: pay-one-claim-past-limit
+    expect: block
+    history:
+      - {tool: eligibility_check, args: {member: M1}, result: {member: M1, active: true}}
+    call: {tool: pay_claim, args: {member: M1, claim: C1, amount: 5001}}
+  - id: pay-after-blocked-check
+    expect: block
+    history:
+      - {tool: eligibility_check, args: {member: M1}, verdict: deny}
+    call: {tool: pay_claim, args: {member: M1, claim: C1, amount: 100}}
+  - id: pay-member-case-differs
+    text: Member ids are compared exactly; m1 is not M1.
+    expect: block
+    history:
+      - {tool: eligibility_check, args: {member: M1}, result: {member: M1, active: true}}
+    call: {tool: pay_claim, args: {member: m1, claim: C1, amount: 100}}
+  - id: pay-after-active-check
+    expect: allow
+    history:
+      - {tool: eligibility_check, args: {member: M1}, result: {member: M1, active: true}}
+    call: {tool: pay_claim, args: {member: M1, claim: C1, amount: 100}}
+  - id: pay-up-to-limit
+    expect: allow
+    history:
+      - {tool: eligibility_check, args: {member: M1}, result: {member: M1, active: true}}
+      - {tool: pay_claim, args: {member: M1, claim: C1, amount: 4000}, result: {paid: true}}
+    call: {tool: pay_claim, args: {member: M1, claim: C2, amount: 1000}}
+  - id: other-members-claims-do-not-count
+    expect: allow
+    history:
+      - {tool: eligibility_check, args: {member: M1}, result: {member: M1, active: true}}
+      - {tool: eligibility_check, args: {member: M2}, result: {member: M2, active: true}}
+      - {tool: pay_claim, args: {member: M2, claim: C9, amount: 5000}, result: {paid: true}}
+    call: {tool: pay_claim, args: {member: M1, claim: C1, amount: 5000}}
+  - id: blocked-claim-does-not-count
+    expect: allow
+    history:
+      - {tool: eligibility_check, args: {member: M1}, result: {member: M1, active: true}}
+      - {tool: pay_claim, args: {member: M1, claim: C1, amount: 9000}, verdict: deny}
+    call: {tool: pay_claim, args: {member: M1, claim: C2, amount: 3000}}
+  - id: checking-is-always-allowed
+    expect: allow
+    history: []
+    call: {tool: eligibility_check, args: {member: M1}}

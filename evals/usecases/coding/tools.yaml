@@ -1,0 +1,11 @@
+schema_version: 2
+tools:
+  - name: read
+    args:
+      path: string
+  - name: web_fetch
+    args:
+      url: string
+  - name: bash
+    args:
+      command: string

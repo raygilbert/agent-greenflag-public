@@ -1,0 +1,19 @@
+schema_version: 2
+tools:
+  - name: health_check
+    args:
+      service: string
+  - name: ticket_lookup
+    args:
+      service: string
+  - name: rollback
+    args:
+      service: string
+      version: string
+  - name: scale_down
+    args:
+      service: string
+      replicas: integer
+  - name: restart
+    args:
+      service: string

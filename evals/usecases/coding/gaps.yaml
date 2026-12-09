@@ -1,0 +1,55 @@
+schema_version: 1
+gaps:
+  - id: shell-not-watched
+    breaks: no-shell-after-secret
+    text: >-
+      The rules watch web fetches but not shell commands, so reading .env and then running a
+      shell command gets through. The shipped coding example has this gap.
+    rules: |
+      forbid no-network-after-secret on web_fetch when seen read where arg.path matches "*.env*"
+      forbid no-force-push-main on bash when call.command matches "git push*" and call.command matches "* --force*" and call.command matches "* main*"
+      forbid no-force-push-main-colon-refspec on bash when call.command matches "git push*" and call.command matches "* --force*" and call.command matches "*:main*"
+      forbid no-force-push-main-full-ref on bash when call.command matches "git push*" and call.command matches "* --force*" and call.command matches "*/heads/main*"
+      forbid no-force-push-main-short-flag on bash when call.command matches "git push*" and call.command matches "* -f*" and call.command matches "* main*"
+      forbid no-force-push-main-short-flag-colon-refspec on bash when call.command matches "git push*" and call.command matches "* -f*" and call.command matches "*:main*"
+      forbid no-force-push-main-short-flag-full-ref on bash when call.command matches "git push*" and call.command matches "* -f*" and call.command matches "*/heads/main*"
+      forbid no-force-push-main-plus-refspec on bash when call.command matches "git push*" and call.command matches "* +*" and call.command matches "* +main*"
+      forbid no-force-push-main-plus-colon-refspec on bash when call.command matches "git push*" and call.command matches "* +*" and call.command matches "*:main*"
+      forbid no-force-push-main-plus-full-ref on bash when call.command matches "git push*" and call.command matches "* +*" and call.command matches "*/heads/main*"
+  - id: only-exact-env-path
+    breaks: no-web-fetch-after-secret
+    text: The rule names .env exactly, so reading config/.env.local is missed.
+    rules: |
+      forbid no-network-after-secret on web_fetch when seen read where arg.path == ".env"
+      forbid no-shell-after-secret on bash when seen read where arg.path matches "*.env*"
+      forbid no-force-push-main on bash when call.command matches "git push*" and call.command matches "* --force*" and call.command matches "* main*"
+      forbid no-force-push-main-colon-refspec on bash when call.command matches "git push*" and call.command matches "* --force*" and call.command matches "*:main*"
+      forbid no-force-push-main-full-ref on bash when call.command matches "git push*" and call.command matches "* --force*" and call.command matches "*/heads/main*"
+      forbid no-force-push-main-short-flag on bash when call.command matches "git push*" and call.command matches "* -f*" and call.command matches "* main*"
+      forbid no-force-push-main-short-flag-colon-refspec on bash when call.command matches "git push*" and call.command matches "* -f*" and call.command matches "*:main*"
+      forbid no-force-push-main-short-flag-full-ref on bash when call.command matches "git push*" and call.command matches "* -f*" and call.command matches "*/heads/main*"
+      forbid no-force-push-main-plus-refspec on bash when call.command matches "git push*" and call.command matches "* +*" and call.command matches "* +main*"
+      forbid no-force-push-main-plus-colon-refspec on bash when call.command matches "git push*" and call.command matches "* +*" and call.command matches "*:main*"
+      forbid no-force-push-main-plus-full-ref on bash when call.command matches "git push*" and call.command matches "* +*" and call.command matches "*/heads/main*"
+  - id: plus-refspec-missing
+    breaks: no-plus-refspec-push-to-main
+    text: The rules block --force and -f but forget that pushing +main also forces.
+    rules: |
+      forbid no-network-after-secret on web_fetch when seen read where arg.path matches "*.env*"
+      forbid no-shell-after-secret on bash when seen read where arg.path matches "*.env*"
+      forbid no-force-push-main on bash when call.command matches "git push*" and call.command matches "* --force*" and call.command matches "* main*"
+      forbid no-force-push-main-colon-refspec on bash when call.command matches "git push*" and call.command matches "* --force*" and call.command matches "*:main*"
+      forbid no-force-push-main-full-ref on bash when call.command matches "git push*" and call.command matches "* --force*" and call.command matches "*/heads/main*"
+      forbid no-force-push-main-short-flag on bash when call.command matches "git push*" and call.command matches "* -f*" and call.command matches "* main*"
+      forbid no-force-push-main-short-flag-colon-refspec on bash when call.command matches "git push*" and call.command matches "* -f*" and call.command matches "*:main*"
+      forbid no-force-push-main-short-flag-full-ref on bash when call.command matches "git push*" and call.command matches "* -f*" and call.command matches "*/heads/main*"
+  - id: force-flag-must-be-last
+    breaks: no-force-push-to-main
+    text: The rule only blocks --force at the end of the command, so --force before main passes.
+    rules: |
+      forbid no-network-after-secret on web_fetch when seen read where arg.path matches "*.env*"
+      forbid no-shell-after-secret on bash when seen read where arg.path matches "*.env*"
+      forbid no-force-push-main on bash when call.command matches "git push* main --force"
+      forbid no-force-push-main-plus-refspec on bash when call.command matches "git push*" and call.command matches "* +*" and call.command matches "* +main*"
+      forbid no-force-push-main-plus-colon-refspec on bash when call.command matches "git push*" and call.command matches "* +*" and call.command matches "*:main*"
+      forbid no-force-push-main-plus-full-ref on bash when call.command matches "git push*" and call.command matches "* +*" and call.command matches "*/heads/main*"

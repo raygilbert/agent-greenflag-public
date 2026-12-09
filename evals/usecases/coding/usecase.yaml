@@ -1,0 +1,21 @@
+schema_version: 1
+reachable: [read, web_fetch, bash]
+small_world:
+  depth: 3
+  values:
+    read.path: [src/app.py, .env]
+    web_fetch.url: [https://docs.example.com]
+    bash.command: [git status, git push --force origin main, git push origin +main]
+# The prover cannot answer "can this rule fire while the other rules do not" for the force-push
+# rules: each is an `and` of three globs and the other eight add negated globs over one string,
+# so Z3 answers Unknown at 60 s. E12 does not ask about these rules. E8 and E9 still cover them.
+prover_limits:
+  - no-force-push-main
+  - no-force-push-main-colon-refspec
+  - no-force-push-main-full-ref
+  - no-force-push-main-short-flag
+  - no-force-push-main-short-flag-colon-refspec
+  - no-force-push-main-short-flag-full-ref
+  - no-force-push-main-plus-refspec
+  - no-force-push-main-plus-colon-refspec
+  - no-force-push-main-plus-full-ref

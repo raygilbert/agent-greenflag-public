@@ -1,0 +1,332 @@
+"""The tools.yaml model: which tools exist, their argument and result types, and result facts.
+
+Only schema_version 2 is read. Every failure raises ToolModelError with a message of the form
+`<path>:<line>: <reason>`; no other exception escapes load_tools. The YAML is composed into
+nodes (never constructed into Python objects), so aliases cost nothing and every error can name
+the line of the node at fault.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+from types import MappingProxyType
+
+import yaml
+
+from agent_greenflag.engine.builtin import comparable
+from agent_greenflag.prove.properties import Property
+from agent_greenflag.prove.yaml_nodes import (
+    NodeReader,
+    compose_file,
+    shorten,
+)
+from agent_greenflag.prove.yaml_nodes import line as line_of
+from agent_greenflag.rules import (
+    CallRef,
+    CallTest,
+    Condition,
+    Count,
+    FieldTest,
+    Op,
+    Rule,
+    RuleSyntaxError,
+    Scalar,
+    Seen,
+    Sum,
+    parse_result_fact,
+)
+
+_TOOL_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]{0,63}")
+_FIELD_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
+_TOP_KEYS = frozenset({"schema_version", "tools"})
+_TOOL_KEYS = frozenset({"name", "args", "result", "ensures"})
+
+
+class ToolModelError(Exception):
+    """tools.yaml cannot be loaded. The message is `<path>:<line>: <reason>`."""
+
+
+class FieldType(StrEnum):
+    STRING = "string"
+    INTEGER = "integer"
+    NUMBER = "number"
+    BOOLEAN = "boolean"
+
+
+@dataclass(frozen=True, slots=True)
+class ToolSpec:
+    """One modeled tool: argument types, result types and facts every result satisfies."""
+
+    name: str
+    args: Mapping[str, FieldType]
+    result: Mapping[str, FieldType]
+    ensures: tuple[FieldTest, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ToolModel:
+    """The modeled tools, in file order."""
+
+    tools: tuple[ToolSpec, ...]
+
+    def lookup(self, name: str) -> ToolSpec | None:
+        """Return the tool called name, or None when tools.yaml does not model it."""
+        for tool in self.tools:
+            if tool.name == name:
+                return tool
+        return None
+
+
+def load_tools(path: Path) -> ToolModel:
+    """Read and validate a schema_version 2 tools.yaml. Raises ToolModelError, nothing else."""
+    root = compose_file(path, ToolModelError)
+    return _Parser(str(path)).model(root)
+
+
+class _Parser(NodeReader):
+    def __init__(self, source: str) -> None:
+        super().__init__(source, ToolModelError)
+
+    def model(self, root: yaml.Node) -> ToolModel:
+        top = self.mapping(root, "the top level")
+        self.check_version(top, root)
+        self.known_keys(top, _TOP_KEYS, "top level")
+        tools_node = top.get("tools")
+        if tools_node is None:
+            raise self.fail(line_of(root), "missing 'tools'")
+        specs: list[ToolSpec] = []
+        seen: dict[str, int] = {}
+        for item in self.sequence(tools_node, "tools"):
+            spec = self._tool(item)
+            if spec.name in seen:
+                raise self.fail(
+                    line_of(item), f"duplicate tool {spec.name!r} (first at line {seen[spec.name]})"
+                )
+            seen[spec.name] = line_of(item)
+            specs.append(spec)
+        return ToolModel(tuple(specs))
+
+    def _tool(self, node: yaml.Node) -> ToolSpec:
+        body = self.mapping(node, "a tool")
+        self.known_keys(body, _TOOL_KEYS, "tool")
+        name_node = body.get("name")
+        if name_node is None:
+            raise self.fail(line_of(node), "tool is missing 'name'")
+        name = self.text(name_node, "tool name")
+        if not _TOOL_NAME.fullmatch(name):
+            raise self.fail(line_of(name_node), f"bad tool name {shorten(name)!r}")
+        args = self._typed_fields(body.get("args"), name, "args")
+        result = self._typed_fields(body.get("result"), name, "result")
+        ensures = self._ensures(body.get("ensures"), name, args, result)
+        return ToolSpec(name, args, result, ensures)
+
+    def _typed_fields(self, node: yaml.Node | None, tool: str, key: str) -> Mapping[str, FieldType]:
+        fields: dict[str, FieldType] = {}
+        if node is None:
+            return MappingProxyType(fields)
+        for key_node, value_node in self.pairs(node, f"{key} of tool {tool!r}"):
+            field = self.text(key_node, "field name")
+            if not _FIELD_NAME.fullmatch(field):
+                raise self.fail(line_of(key_node), f"bad field name {shorten(field)!r} in {tool!r}")
+            if field in fields:
+                raise self.fail(
+                    line_of(key_node), f"duplicate field {field!r} in {key} of {tool!r}"
+                )
+            type_name = self.text(value_node, f"type of {field!r}")
+            try:
+                fields[field] = FieldType(type_name)
+            except ValueError:
+                raise self.fail(
+                    line_of(value_node),
+                    f"unknown type {shorten(type_name)!r} for {field!r} in {tool!r}; "
+                    "use string, integer, number or boolean",
+                ) from None
+        return MappingProxyType(fields)
+
+    def _ensures(
+        self,
+        node: yaml.Node | None,
+        tool: str,
+        args: Mapping[str, FieldType],
+        result: Mapping[str, FieldType],
+    ) -> tuple[FieldTest, ...]:
+        if node is None:
+            return ()
+        tests: list[FieldTest] = []
+        for item in self.sequence(node, f"ensures of tool {tool!r}"):
+            line = line_of(item)
+            text = self.text(item, "an ensures fact")
+            try:
+                test = parse_result_fact(text, self._source, line)
+            except RuleSyntaxError as err:
+                raise ToolModelError(str(err)) from err
+            if test.field.name not in result:
+                unknown = test.field.name
+                raise self.fail(line, f"ensures names unknown result field {unknown!r} in {tool!r}")
+            if isinstance(test.value, CallRef) and test.value.name not in args:
+                raise self.fail(line, f"ensures names unknown arg {test.value.name!r} in {tool!r}")
+            self._check_types(test, line, tool, args, result)
+            tests.append(test)
+        return tuple(tests)
+
+    def _check_types(
+        self,
+        test: FieldTest,
+        line: int,
+        tool: str,
+        args: Mapping[str, FieldType],
+        result: Mapping[str, FieldType],
+    ) -> None:
+        field_type = result[test.field.name]
+        value_type = (
+            args[test.value.name] if isinstance(test.value, CallRef) else _literal_type(test.value)
+        )
+        if not comparable(field_type, test.op, value_type):
+            raise self.fail(
+                line,
+                f"ensures compares result.{test.field.name} ({field_type}) {test.op} "
+                f"{_article(value_type)} {value_type} value in {tool!r}; "
+                "the engine would never hold it",
+            )
+
+
+def _literal_type(value: Scalar) -> FieldType:
+    if isinstance(value, bool):
+        return FieldType.BOOLEAN
+    if isinstance(value, int):
+        return FieldType.INTEGER
+    if isinstance(value, float):
+        return FieldType.NUMBER
+    return FieldType.STRING
+
+
+def _article(word: str) -> str:
+    return "an" if word[0] in "aeiou" else "a"
+
+
+class ReferenceCheckError(Exception):
+    """A rule or property names something tools.yaml does not declare. `<file>:<line>: <reason>`."""
+
+
+@dataclass(frozen=True, slots=True)
+class _Site:
+    """Where a clause came from, for error messages."""
+
+    path: Path
+    line: int
+    label: str
+
+    def fail(self, reason: str) -> ReferenceCheckError:
+        return ReferenceCheckError(f"{self.path}:{self.line}: {self.label}: {reason}")
+
+
+def check_references(
+    tools: ToolModel,
+    rules: Sequence[Rule],
+    properties: Sequence[Property],
+    rules_path: Path,
+    properties_path: Path,
+) -> tuple[str, ...]:
+    """Return the sorted tool names verified, or raise ReferenceCheckError on the first misfit.
+
+    Each tool, call argument, earlier argument and result field a clause names must be declared,
+    and each comparison must be one the engine can decide (`comparable`). Conditions carry no
+    line of their own, so the error names the line of the rule or property entry.
+    """
+    verified: set[str] = set()
+    for rule in rules:
+        site = _Site(rules_path, rule.line, f"rule {rule.rule_id!r}")
+        _check_clause(tools, site, rule.tool, rule.conditions)
+        verified |= _tool_names(rule.tool, rule.conditions)
+    for prop in properties:
+        site = _Site(properties_path, prop.line, f"property {prop.id!r}")
+        _check_clause(tools, site, prop.tool, prop.conditions)
+        verified |= _tool_names(prop.tool, prop.conditions)
+    return tuple(sorted(verified))
+
+
+def _tool_names(tool: str, conditions: tuple[Condition, ...]) -> set[str]:
+    names = {tool}
+    for condition in conditions:
+        if isinstance(condition, Seen | Count | Sum):
+            names.add(condition.tool)
+    return names
+
+
+def _check_clause(
+    tools: ToolModel, site: _Site, tool: str, conditions: tuple[Condition, ...]
+) -> None:
+    call = _declared(tools, site, tool)
+    for condition in conditions:
+        match condition:
+            case CallTest():
+                if condition.name not in call.args:
+                    raise site.fail(f"names unknown arg {condition.name!r} of tool {tool!r}")
+                label = f"call.{condition.name}"
+                left = call.args[condition.name]
+                _check_value(site, call, label, left, condition.op, condition.value)
+            case Seen() | Count():
+                earlier = _declared(tools, site, condition.tool)
+                for test in condition.tests:
+                    _check_test(site, call, earlier, test)
+            case Sum():
+                earlier = _declared(tools, site, condition.tool)
+                _check_sum(site, call, earlier, condition)
+
+
+def _declared(tools: ToolModel, site: _Site, name: str) -> ToolSpec:
+    spec = tools.lookup(name)
+    if spec is None:
+        raise site.fail(f"names unknown tool {name!r}")
+    return spec
+
+
+def _check_test(site: _Site, call: ToolSpec, earlier: ToolSpec, test: FieldTest) -> None:
+    declared = earlier.args if test.field.source == "arg" else earlier.result
+    if test.field.name not in declared:
+        kind = "arg" if test.field.source == "arg" else "result field"
+        raise site.fail(f"names unknown {kind} {test.field.name!r} of tool {earlier.name!r}")
+    label = f"{test.field.source}.{test.field.name}"
+    _check_value(site, call, label, declared[test.field.name], test.op, test.value)
+
+
+def _check_sum(site: _Site, call: ToolSpec, earlier: ToolSpec, condition: Sum) -> None:
+    if condition.field not in earlier.args:
+        raise site.fail(f"names unknown arg {condition.field!r} of tool {earlier.name!r}")
+    _require_numeric(site, f"{earlier.name}.{condition.field}", earlier.args[condition.field])
+    for test in condition.tests:
+        _check_test(site, call, earlier, test)
+    if condition.plus_call is not None:
+        if condition.plus_call not in call.args:
+            raise site.fail(f"names unknown arg {condition.plus_call!r} of tool {call.name!r}")
+        _require_numeric(site, f"call.{condition.plus_call}", call.args[condition.plus_call])
+
+
+def _require_numeric(site: _Site, what: str, kind: FieldType) -> None:
+    if kind not in (FieldType.INTEGER, FieldType.NUMBER):
+        raise site.fail(f"sums {what} ({kind}), which is not a number")
+
+
+def _check_value(
+    site: _Site, call: ToolSpec, left: str, left_type: FieldType, op: Op, value: Scalar | CallRef
+) -> None:
+    if isinstance(value, CallRef):
+        if value.name not in call.args:
+            raise site.fail(f"names unknown arg {value.name!r} of tool {call.name!r}")
+        if op in (Op.MATCHES, Op.NOT_MATCHES):
+            raise site.fail(
+                f"uses call.{value.name} as the pattern of {left} {op}; "
+                "a pattern must be a string literal"
+            )
+        right_type = call.args[value.name]
+    else:
+        right_type = _literal_type(value)
+    if not comparable(left_type, op, right_type):
+        raise site.fail(
+            f"compares {left} ({left_type}) {op} {_article(right_type)} {right_type} value; "
+            "the engine could never decide it"
+        )

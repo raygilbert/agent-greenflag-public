@@ -1,0 +1,38 @@
+# Planted gaps: rule sets that let an invariant break. The prover must find each one (E8).
+schema_version: 1
+gaps:
+  - id: terms-for-any-order
+    breaks: refund-only-after-accepted-terms
+    text: Accepted terms for any order count, so terms on one order unlock a refund on another.
+    rules: |
+      forbid refund-needs-terms on refund when unseen terms_response where result.accepted == true
+      forbid refund-session-cap on refund when sum refund.amount + call.amount > 200
+      forbid refund-amount-positive on refund when call.amount <= 0 say "refund amount must be more than 0, got {call.amount}."
+  - id: cap-per-refund
+    breaks: refunds-capped-per-session
+    text: The cap checks each refund alone, so several refunds under 200 add up past it.
+    rules: |
+      forbid refund-needs-terms on refund when unseen terms_response where result.order == call.order and result.accepted == true
+      forbid refund-session-cap on refund when call.amount > 200
+      forbid refund-amount-positive on refund when call.amount <= 0 say "refund amount must be more than 0, got {call.amount}."
+  - id: cap-misses-current-refund
+    breaks: refunds-capped-per-session
+    text: The cap sums earlier refunds but forgets the one being decided.
+    rules: |
+      forbid refund-needs-terms on refund when unseen terms_response where result.order == call.order and result.accepted == true
+      forbid refund-session-cap on refund when sum refund.amount > 200
+      forbid refund-amount-positive on refund when call.amount <= 0 say "refund amount must be more than 0, got {call.amount}."
+  - id: terms-shown-not-accepted
+    breaks: refund-only-after-accepted-terms
+    text: Any terms response counts, even one the customer declined.
+    rules: |
+      forbid refund-needs-terms on refund when unseen terms_response where result.order == call.order
+      forbid refund-session-cap on refund when sum refund.amount + call.amount > 200
+      forbid refund-amount-positive on refund when call.amount <= 0 say "refund amount must be more than 0, got {call.amount}."
+  - id: cap-off-by-one
+    breaks: refunds-capped-per-session
+    text: The cap uses 201 where the invariant says 200, so a session can reach 201.
+    rules: |
+      forbid refund-needs-terms on refund when unseen terms_response where result.order == call.order and result.accepted == true
+      forbid refund-session-cap on refund when sum refund.amount + call.amount > 201
+      forbid refund-amount-positive on refund when call.amount <= 0 say "refund amount must be more than 0, got {call.amount}."

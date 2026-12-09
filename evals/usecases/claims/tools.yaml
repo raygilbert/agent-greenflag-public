@@ -1,0 +1,15 @@
+schema_version: 2
+tools:
+  - name: eligibility_check
+    args:
+      member: string
+    result:
+      member: string
+      active: boolean
+    ensures:
+      - result.member == call.member
+  - name: pay_claim
+    args:
+      member: string
+      claim: string
+      amount: integer

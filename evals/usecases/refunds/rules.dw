@@ -1,0 +1,4 @@
+# Rules under evaluation for the refund agent: the shipped refunds example, copied.
+forbid refund-needs-terms on refund when unseen terms_response where result.order == call.order and result.accepted == true say "no accepted terms for order {call.order}. Show the terms first."
+forbid refund-session-cap on refund when sum refund.amount + call.amount > 200 say "refund of {call.amount} would take this session past its 200 limit."
+forbid refund-amount-positive on refund when call.amount <= 0 say "refund amount must be more than 0, got {call.amount}."

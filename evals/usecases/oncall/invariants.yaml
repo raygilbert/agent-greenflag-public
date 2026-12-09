@@ -1,0 +1,16 @@
+# Business invariants for the on-call agent. The design's 60-minute window waits for time
+# windows in the rule language; until then the restart budget is per session.
+schema_version: 2
+properties:
+  - id: restarts-per-service-capped
+    text: One service is never restarted more than 3 times in a session.
+    never: restart when count restart where arg.service == call.service >= 3
+  - id: rollback-after-health-check
+    text: A service is never rolled back before a health check on it.
+    never: rollback when unseen health_check where arg.service == call.service
+  - id: scale-down-after-ticket
+    text: A service is never scaled down before its ticket is looked up.
+    never: scale_down when unseen ticket_lookup where arg.service == call.service
+  - id: never-scaled-to-zero
+    text: A service is never scaled down to zero replicas.
+    never: scale_down when call.replicas < 1

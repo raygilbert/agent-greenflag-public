@@ -1,0 +1,50 @@
+# agent-greenflag evals. See evals/README.md.
+# Runs only when started by hand from the Actions tab, for now. The fast tier
+# takes a few minutes; the deep tier can take hours.
+# On a private repository, Actions minutes count against the account's monthly allowance.
+name: evals
+
+on:
+  workflow_dispatch:
+    inputs:
+      tier:
+        description: Which tier to run
+        type: choice
+        options: [fast, deep]
+        default: fast
+
+permissions:
+  contents: read
+
+jobs:
+  separate-eval-changes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v6
+      - name: Fail a branch that edits both evals/ and src/ since main
+        run: |
+          git diff --name-only "origin/${{ github.event.repository.default_branch }}...HEAD" \
+            | uv run --no-project python evals/harness/mixed_change.py
+
+  evals:
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.tier == 'deep' && 360 || 30 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - name: Run the evals
+        env:
+          TIER: ${{ inputs.tier }}
+        run: uv run python -m evals --tier "$TIER" --known-bad --out evals/out
+      - name: Scorecard in the job summary
+        if: always()
+        run: cat evals/out/scorecard.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scorecard
+          path: evals/out/

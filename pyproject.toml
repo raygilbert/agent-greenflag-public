@@ -1,0 +1,54 @@
+[project]
+name = "agent-greenflag"
+version = "0.1.0"
+description = "Free, local tooling that keeps AI agents inside rules they cannot break."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "pyyaml>=6.0.4",
+    "z3-solver>=5.4.1.0",
+]
+
+[project.scripts]
+greenflag = "agent_greenflag.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.12,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+    "types-pyyaml>=6.0.12.20261122",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "S", "C4", "RET", "PT", "TID"]
+ignore = ["S101"]            # assert is the point of pytest
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"importlib.import_module".msg = "Import normally in src; only tests import lazily."
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "TID251"]
+# Spawning the configured upstream MCP server is the feature (approved 2026-12-03).
+"src/agent_greenflag/gate/mcp_proxy.py" = ["S603"]
+"src/agent_greenflag/testing.py" = ["S603"]
+# Cold-start timing runs our own console script with literal args (approved 2026-12-03).
+"src/agent_greenflag/bench.py" = ["S603"]
+
+[tool.mypy]
+strict = true
+python_version = "3.11"
+warn_unreachable = true
+mypy_path = "typings"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"

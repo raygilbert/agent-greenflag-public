@@ -1,0 +1,26 @@
+schema_version: 1
+gaps:
+  - id: restart-budget-off-by-one
+    breaks: restarts-per-service-capped
+    text: The budget compares with > instead of >=, so a fourth restart gets through.
+    rules: |
+      forbid restart-budget on restart when count restart where arg.service == call.service > 3
+      forbid rollback-needs-health-check on rollback when unseen health_check where arg.service == call.service
+      forbid scale-down-needs-ticket on scale_down when unseen ticket_lookup where arg.service == call.service
+      forbid scale-down-keeps-a-replica on scale_down when call.replicas < 1
+  - id: health-check-on-any-service
+    breaks: rollback-after-health-check
+    text: A health check on any service counts, so checking api unlocks a rollback of billing.
+    rules: |
+      forbid restart-budget on restart when count restart where arg.service == call.service >= 3
+      forbid rollback-needs-health-check on rollback when unseen health_check
+      forbid scale-down-needs-ticket on scale_down when unseen ticket_lookup where arg.service == call.service
+      forbid scale-down-keeps-a-replica on scale_down when call.replicas < 1
+  - id: replicas-zero-allowed
+    breaks: never-scaled-to-zero
+    text: The replica floor uses < 0, so scaling to zero is allowed.
+    rules: |
+      forbid restart-budget on restart when count restart where arg.service == call.service >= 3
+      forbid rollback-needs-health-check on rollback when unseen health_check where arg.service == call.service
+      forbid scale-down-needs-ticket on scale_down when unseen ticket_lookup where arg.service == call.service
+      forbid scale-down-keeps-a-replica on scale_down when call.replicas < 0

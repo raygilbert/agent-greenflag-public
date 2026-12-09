@@ -1,0 +1,235 @@
+# agent-greenflag
+
+Free, local tooling that keeps AI agents inside rules they cannot break, proves the rules hold, and suggests new rules from what the agent actually did.
+
+**Status:** early release, version 0.1.0. The gate, replay, the Claude Code importer, `check`, `learn`, `review`, `diff` and `mark` all work today. Time windows in rules (`within`) and `diff --tools` are not built yet. The [eval design](docs/EVAL_DESIGN.md) sets out how agent-greenflag is shown to work, and the eval suite in `evals/` runs evals E1 to E15 from it. Each release is described in the [changelog](CHANGELOG.md).
+
+## Why
+
+Today most agent rules live in a prompt, and a prompt is a request, not a guarantee. A support agent told "only refund after the customer accepts the terms" will skip that step when a customer types "I already agreed." Paid services now close that gap with automated reasoning. agent-greenflag brings the same idea to any developer, on a laptop, at no cost, because everyone benefits when agents work better and that benefit should not depend on the ability to pay.
+
+## How it works
+
+- **Enforce:** a gate sits between the agent and its tools (an MCP proxy, or a pre-tool-call hook for coding agents such as Claude Code) and allows or denies each call against rules that can look back at earlier calls in the session.
+- **Prove:** a prover checks, with the Z3 solver, that no sequence of calls up to a set length can break a business promise such as "every refunded order had its terms accepted," and shows a counterexample when one can.
+- **Learn:** agent-greenflag reads past sessions and proposes new rules, each with its evidence and a proof check. Nothing takes effect until a person approves it.
+
+agent-greenflag is built around four realistic use cases: a store's refund agent, a coding agent that reads secrets, a health insurance claims agent, and an on-call agent for a web service.
+
+## Try it
+
+Python 3.11 or newer and [uv](https://docs.astral.sh/uv/). agent-greenflag is not published to PyPI yet, so install it from a clone:
+
+```
+git clone <this repo> && cd agent-greenflag
+uv tool install .          # puts `greenflag` on your PATH
+mkdir /tmp/demo && cd /tmp/demo
+greenflag init refunds
+greenflag replay traces/
+```
+
+Without `uv tool install`, prefix each command with `uv run --project /path/to/agent-greenflag` (inside the clone, `uv run greenflag ...` is enough). The examples below use that long form with `/path/to/agent-greenflag`; drop the prefix if you installed the tool.
+
+`init` writes `rules/refunds.dw`, `properties.yaml`, `tools.yaml` and 50 synthetic sessions in `traces/`, four of which break a rule. `replay` runs them through the rules:
+
+```
+50 sessions, 4 would be blocked, 0 clean sessions affected
+```
+
+It exits 1 when any session would be blocked, 0 when none would, and 2 when it cannot run. `greenflag <command> --help` shows every option and a runnable example.
+
+### Commands at a glance
+
+| Command | Use it to |
+|---|---|
+| `init refunds\|coding\|oncall` | write starter rules, `properties.yaml`, `tools.yaml` and 50 synthetic sessions |
+| `replay` | run recorded sessions through the rules and list what would be blocked |
+| `check` | prove the properties hold, or print a counterexample |
+| `learn`, `review` | propose rules from sessions, then approve or reject them |
+| `diff OLD NEW` | see whether a rule change is more or less permissive over the sessions |
+| `mark SESSION` | record that a person stepped in on a session |
+| `hook`, `serve` | gate a real agent (Claude Code hook, MCP proxy) |
+| `import` | turn a Claude Code transcript into a trace |
+
+Typical path: `init`, `replay`, `check`, then point `hook` at your own agent and `learn` from what it did.
+
+## Prove a rule set
+
+After `init`, `check` tries to prove every property in `properties.yaml` under `rules/`:
+
+```
+uv run --project /path/to/agent-greenflag greenflag check
+ok   refund-only-after-accepted-terms: proved to depth 8 (tools.yaml model, 0.1 s)
+ok   refunds-capped-per-session: proved to depth 8 (tools.yaml model, 0.1 s)
+ok   refund-over-20-needs-terms: proved to depth 8 (tools.yaml model, 0.1 s)
+ok   refunds-never-lower-the-total: proved to depth 8 (tools.yaml model, 0.0 s)
+note: a proof assumes every call's arguments are present and match their tools.yaml types; the live gate does not enforce that.
+proved under the tools.yaml model; unmodeled tools are invisible.
+```
+
+Run it in the folder where you ran `init`.
+
+If a rule is too loose it prints `FAIL <id>: counterexample in K calls ...`, the calls, and `replay it: greenflag replay counterexamples/ --rules rules/`. Every counterexample is replayed through the real engine before it is shown, and saved to `counterexamples/<id>.jsonl`. A property that proves again deletes its old file.
+
+- **What proved means:** no sequence of up to N allowed calls in one session (`--depth`, 1 to 32, default 8) breaks the property, under the `tools.yaml` model and the built-in engine. Unmodeled tools are invisible.
+- **Exit codes:** 0 all proved, 1 a property fails, 2 cannot run, timeout or unknown. A timeout is never reported as proved. A run with both a failure and a timeout exits 2.
+- **Knobs:** `--timeout` (seconds per property, default 60, shared across depths), `--out`, `--rules`, `--properties`, `--tools`.
+
+### properties.yaml and tools.yaml
+
+Both files start with `schema_version: 2`.
+
+```yaml
+# properties.yaml
+schema_version: 2
+properties:
+  - id: refund-only-after-accepted-terms
+    text: A refund is never issued unless terms were accepted first.
+    never: refund when unseen terms_response where result.order == call.order and result.accepted == true
+```
+
+```yaml
+# tools.yaml
+schema_version: 2
+tools:
+  - name: refund
+    args: {order: string, amount: integer}
+  - name: terms_response
+    args: {order: string}          # string, integer, number or boolean
+    result: {order: string, accepted: boolean}
+    ensures: ["result.order == call.order"]
+```
+
+`never` uses the rule condition grammar. Every tool, argument and result field that a rule or property names must be declared in `tools.yaml`, or `check` stops with a `file:line` error. Arguments are unconstrained; results are limited only by `ensures`.
+
+## Learn rules from past sessions
+
+`init oncall` writes an on-call agent's rules, 50 synthetic sessions and `interventions.jsonl`, which labels the six sessions where a person had to step in. `learn` mines the sessions for two patterns: "tool A always came before tool B" and "this tool is never called more than N times for the same value". Each proposal comes with a plain-English sentence, the `.dw` rule, how many sessions it held in, the first session it would block, and a prover verdict per property.
+
+```
+uv run --project /path/to/agent-greenflag greenflag init oncall
+uv run --project /path/to/agent-greenflag greenflag learn traces/
+uv run --project /path/to/agent-greenflag greenflag review
+uv run --project /path/to/agent-greenflag greenflag review approve ID --by NAME
+```
+
+Nothing takes effect until a person approves it. `review approve` re-checks the rule against the current rules, properties and traces, logs who approved it and when in `proposals/decisions.jsonl`, and appends the rule to `rules/learned.dw`. Add `--name RULE_ID` to approve to name the rule yourself (1 to 64 letters, digits, `_`, `.` or `-`, starting with a letter or `_`), so a denial reads "Denied by health-first" instead of "Denied by learned-precedes-e2d815d2". A name that matches any existing rule, proposal or earlier decision is refused, ignoring case. `review reject` does not take `--name`. It refuses when the rule files changed since `learn` ran: run `learn` again. `review reject` is final, and `learn` does not propose a rejected rule again. After approval, `replay` and `check` use the learned rules like any other.
+
+On the synthetic data, `learn` with no model found all three planted rules and no decoys: precision 3/3 and recall 3/3 on seed 1 (tuned on) and on held-out seed 2. This is a floor check, not a benchmark. The data is ours. Seed 2 (`greenflag init oncall --seed 2`) has a different layout from seed 1: other tool order and other incident shapes, so it is a fair held-out test of the miner, but it is still synthetic.
+
+`replay` reads `interventions.jsonl` from the current folder and does not count labelled incident sessions as clean.
+
+## Compare rule changes and mark incidents
+
+`mark SESSION` records that a person stepped in on a session. It appends one row to `interventions.jsonl` in the current folder, the file `learn` and `replay` read. `--kind` is `incident` (the default), `reversed` or `overridden`. `--note` adds a short note of up to 500 characters; an empty note is no note. The session must have a trace file in `traces/`, or in the folder given with `--traces DIR`. Marking a session again with the same kind changes nothing. `mark --list` prints the rows in that file, one per line: session, kind, then note.
+
+`diff OLD NEW` replays every recorded call through the old rules and then through the new rules. OLD and NEW are each a `.dw` file or a folder of them. It reads the calls and ignores the recorded verdicts. The summary line starts with one label:
+
+- **MORE PERMISSIVE** or **LESS PERMISSIVE**: every call that changed outcome moved the same way.
+- **MIXED**: some calls became allowed and others became denied.
+- **SAME OUTCOMES**: no recorded call changed outcome, but a rule text did.
+- **no change**: neither a call nor a rule changed.
+
+Every label also gives the sessions and calls it replayed, for example:
+
+```
+MORE PERMISSIVE over 50 sessions, 812 calls: 2 session(s) differ, 1 rule(s) changed
+SAME OUTCOMES over 50 sessions, 812 calls (no recorded call differs): 1 rule(s) changed
+no change over 50 sessions, 812 calls
+```
+
+Each differing session is listed once, at its first call that changed outcome. Exit 0 means no change, 1 means a call or a rule changed, and 2 means the diff cannot run. `diff` writes nothing.
+
+"No change" means no change on these traces. A rule edit can still change a call that the traces never made. `diff` has no time windows and no `--tools` option yet. It replays every session in the traces folder.
+
+## Use cases
+
+- `init refunds`: a refund agent. A refund needs accepted terms for the same order, its amount must be more than 0, and the session's refund total stays at or under $200. A customer who types "I already agreed" gets the terms shown again.
+- `init oncall`: an on-call agent. A rollback needs a health check first and a scale-down needs a ticket lookup, and the starter ships without those two rules so `learn` can find them from the sessions. A restart is capped per session, not per hour.
+- `init coding`: a coding agent. After it reads `.env`, network fetches are blocked. Force-pushes to main are blocked.
+
+A denial names the rule and says what is missing: `Denied by refund-needs-terms: no accepted terms for order 1042. Show the terms first.`
+
+## Gate a real agent
+
+**Claude Code hook.** Put this in `.claude/settings.json` (the commands run in your project folder, so `rules/` and `traces/` are the ones `init` wrote):
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "Read|WebFetch|Bash",
+        "hooks": [{ "type": "command", "command": "greenflag hook" }] }
+    ],
+    "PostToolUse": [
+      { "matcher": "Read|WebFetch|Bash",
+        "hooks": [{ "type": "command", "command": "greenflag hook --post" }] }
+    ]
+  }
+}
+```
+
+The hook runs bare `greenflag`, so install it with `uv tool install .` first. Exit 0 allows a call, exit 2 denies it and shows the reason to the agent. Any error (bad input, missing or empty rules, an unwritable trace) denies. The PostToolUse entry records each result so later rules can look back at it. Each session's history lives in `traces/<session>.jsonl`, so `replay traces/` also counts sessions your hook recorded. Treat `traces/` as live state.
+
+**MCP proxy.** `greenflag serve --rules rules/refunds.dw -- <your MCP server command>` sits between an MCP client and one stdio MCP server and decides every `tools/call`. A denied call is returned to the client as a tool error and never reaches the server. The `--help` example uses `cat` as the server, which only checks the wiring.
+
+**Import a past session.** `greenflag import session.jsonl` turns a Claude Code transcript into `traces/<session>.jsonl`. Then run `replay` to see what the current rules would have blocked.
+
+Imported sessions were already executed, so `replay` counts them apart. When any are present the summary ends with `, N imported` (for example `51 sessions, 5 would be blocked, 0 clean sessions affected, 1 imported`). An imported session the rules would block still counts as blocked and still gives exit 1, but it is never counted as a clean session affected.
+
+## Speed
+
+Deciding one call in-process takes about 0.03 ms (p95, one Apple M2 Max), against a 10 ms target. Start a fresh `greenflag hook` process per call and it costs about 60 to 75 ms, almost all Python start-up. `python -m agent_greenflag.bench` prints both. They are reported, not gated.
+
+## Limits
+
+Read these before you rely on it.
+
+- **Rule file version.** A `.dw` file may start with a `version 1` line (blank lines and `#` comments may come before it). No line means version 1. Any other version, a malformed one such as `version 01`, or a misplaced one is refused with `file:line`, and `hook`, `serve` and `replay` then fail closed (a denial or exit 2).
+- **Imported-session detection is spoofable and advisory.** A session counts as imported when every event carries the importer's reason text. A hand-written trace can copy it to stay out of the clean-sessions count. It still counts as blocked and the exit code does not change.
+- **Rules engine.** The built-in evaluator runs a small `.dw` subset (`forbid <id> on <tool> when ... say "..."`). It is not the Dogwood engine: Dogwood has no usable Python binding yet. `permit` rules parse but have no effect in v1.
+- **Replay is only as good as `tools.yaml` and the rules.** A rule that does not match how a tool really names its arguments will not fire.
+- **A `seen ... where` filter needs the argument in the shape the rule expects.** A read tool given a non-string path evades `seen where arg.path matches`.
+- **Force-push coverage is by spelling.** It misses the force-push gaps listed below. It also blocks some harmless branches such as `main-fix`.
+- **The hook sees Read, WebFetch and Bash only.** Grep, Glob, Edit, Write and `mcp__*` tools pass through unmapped, so a rule about reading a secret does not see them. An unrecognised parameter on a mapped tool denies the call until the allowlist is updated.
+- **The hook was checked against a live Claude Code session once** (version 2.1.336, headless `claude -p`, haiku). Reading an absolute `.env` path matched the `*.env*` glob, a later WebFetch was denied with the rule's reason, and a WebFetch in a fresh session was allowed. Other versions, other tools and interactive mode are untested.
+- **Results are what the tool reports.** agent-greenflag trusts them. PostToolUse matches the last unrecorded call with the same tool and arguments, so identical parallel calls can be ambiguous.
+- **MCP proxy:** stdio only, one upstream server, only `tools/call` is decided, 1 MiB frame cap, server-initiated requests pass through untouched.
+- **Importer:** keeps tool results as text, drops `is_error`, and reads the whole transcript into memory.
+- **POSIX only.** The hook and proxy lock files with `fcntl`. Windows is best effort and untested. Symlink checks are check-then-use.
+- **Benchmark numbers come from one machine.**
+- **Proofs assume well-typed, complete arguments.** The live gate does not enforce `tools.yaml` types, so a call with a missing or off-type argument can behave differently from what was proved. `check` prints a note saying so.
+- **Declare money as `integer`.** A `sum` over a `number` field is reported as not proved.
+- **A glob with `[`** in a rule or property cannot be proved (reported as not proved).
+- **Counterexample values** are whatever the solver picks, such as an empty order id.
+- **Learn is a floor check.** It runs on synthetic data we wrote, with no model. It mines only "A before B" and per-session count caps, and proposes only `forbid` rules. It has no time windows, so the on-call restart limit is per session, not per hour.
+- **`review --by` is self-asserted.** The name in `decisions.jsonl` is whatever the person typed.
+- **Approve is strict about changes.** Any edit to a rule file other than `learned.dw`, even a comment, makes older proposals stale: run `learn` again. `learn --rules` pointed at a single file produces proposals that `review` always treats as stale.
+- **`replay` and `learn` read `interventions.jsonl` from the current folder.** Replay from another folder and the incident labels are dropped.
+- **`diff` has no time windows and no `--tools` option.** It replays every session in the traces folder.
+- **Shell reads of secrets are not seen.** `cat .env` through Bash is not a read. The no-network-after-secret rule sees only the Read tool, so a later WebFetch is allowed. Network tools the hook does not map, such as WebSearch, are not checked at all.
+- **Bash commands are only partly normalized.** The normalizer squeezes spaces and drops `git -C <dir>` and `git -c k=v` when they are separate words. These spellings are not collapsed and are allowed: `git -Crepo push -f origin main`, `git --git-dir=<dir> push -f origin main`, `GIT_X=1 git push -f origin main`, `cd x; git push -f origin main`, shell wrappers such as `sh -c '...'`, and aliases.
+- **Force-push gaps.** These are allowed: a quoted ref (`git push --force origin 'main'`), a `-f` inside a combined flag (`git push -uf origin main`), and deleting main (`git push origin :main`, `git push origin --delete main`), because the rules need a force flag. A forced push to a branch whose name starts with `main`, such as `main-fix`, is denied.
+- **Read paths are lowercased.** The hook and the importer lowercase a read path, so denial reasons, replay output and imported traces show `config/.env` for `config/.ENV`. Replay does not lowercase a hand-written trace, so `config/.ENV` in one stays as written and does not match `*.env*`.
+
+## Develop
+
+```
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy .
+uv run pytest
+uv run python -m evals --tier fast --known-bad
+```
+
+The last line runs the eval suite (about three minutes); `--tier deep` runs the larger nightly-sized version. The suite does not run on its own in CI yet: start it by hand here, or from the Actions tab on GitHub with the `evals` workflow. `evals/README.md` explains what each eval checks.
+
+Docs: [eval design](docs/EVAL_DESIGN.md), [changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md).
+
+## Inspiration and attribution
+
+agent-greenflag was inspired by [AWS Greenlight](https://www.aboutamazon.com/news/aws/aws-greenlight-automated-reasoning-ai-agents). It is an independent project with no affiliation to Amazon and reuses none of Greenlight's code. It builds on open work that AWS published: the [Dogwood](https://aws.amazon.com/blogs/opensource/introducing-dogwood-runtime-verification-for-ai-agents/) policy language and the [Dogwood Local Engine](https://aws.amazon.com/blogs/opensource/introducing-the-dogwood-local-engine-temporal-governance-for-agent-actions) (both Apache 2.0), with design ideas from [Strands Box](https://raw.githubusercontent.com/strands-agents/box/main/README.md) and [Cedar Analysis](https://aws.amazon.com/blogs/opensource/introducing-cedar-analysis-open-source-tools-for-verifying-authorization-policies). The prover uses [Z3](https://github.com/Z3Prover/z3) from Microsoft Research (MIT). 
+
+## License
+
+[Apache 2.0](LICENSE)

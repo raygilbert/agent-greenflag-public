@@ -1,0 +1,10 @@
+# Normal work that must stay possible, and the small world E9 enumerates.
+schema_version: 1
+reachable: [refund, terms_response]
+small_world:
+  depth: 4
+  values:
+    refund.order: [A, B]
+    refund.amount: [-1, 0, 50, 120, 201]
+    terms_response.order: [A, B]
+    terms_response.result.accepted: [true, false]

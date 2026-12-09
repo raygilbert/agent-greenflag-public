@@ -1,0 +1,160 @@
+# History edge cases (E2), one small group per look-back operator. Expectations come from the
+# documented rule semantics and the engine docstring, written as the rule should behave.
+# Time-window edges (a call at exactly 60:00 and at 59:59) wait for `within` in the rule
+# language; they are listed in the README as pending.
+schema_version: 1
+cases:
+  - id: seen-ignores-blocked-event
+    rules: forbid r on b when seen a
+    expect: allow
+    history:
+      - {tool: a, args: {}, verdict: deny}
+    call: {tool: b, args: {}}
+  - id: seen-counts-allowed-event
+    rules: forbid r on b when seen a
+    expect: block
+    history:
+      - {tool: a, args: {}}
+    call: {tool: b, args: {}}
+  - id: seen-where-missing-field-does-not-match
+    rules: forbid r on b when seen a where arg.x == 1
+    expect: allow
+    history:
+      - {tool: a, args: {}}
+    call: {tool: b, args: {}}
+  - id: unseen-where-missing-field-fires
+    rules: forbid r on b when unseen a where arg.x == 1
+    expect: block
+    history:
+      - {tool: a, args: {}}
+    call: {tool: b, args: {}}
+  - id: seen-where-call-ref-missing
+    rules: forbid r on b when seen a where arg.k == call.k
+    expect: allow
+    history:
+      - {tool: a, args: {k: v}}
+    call: {tool: b, args: {}}
+  - id: unseen-result-not-a-mapping
+    rules: forbid r on b when unseen a where result.ok == true
+    expect: block
+    history:
+      - {tool: a, args: {}, result: "ok"}
+    call: {tool: b, args: {}}
+  - id: count-ignores-blocked-events
+    rules: forbid r on a when count a >= 2
+    expect: allow
+    history:
+      - {tool: a, args: {}}
+      - {tool: a, args: {}, verdict: deny}
+      - {tool: a, args: {}, verdict: deny}
+    call: {tool: a, args: {}}
+  - id: count-at-bound
+    rules: forbid r on a when count a >= 2
+    expect: block
+    history:
+      - {tool: a, args: {}}
+      - {tool: a, args: {}}
+    call: {tool: a, args: {}}
+  - id: count-where-filters
+    rules: forbid r on a when count a where arg.s == call.s >= 2
+    expect: allow
+    history:
+      - {tool: a, args: {s: x}}
+      - {tool: a, args: {s: y}}
+    call: {tool: a, args: {s: x}}
+  - id: sum-ignores-blocked-events
+    rules: forbid r on a when sum a.n + call.n > 10
+    expect: allow
+    history:
+      - {tool: a, args: {n: 100}, verdict: deny}
+    call: {tool: a, args: {n: 5}}
+  - id: sum-string-amount-fails-closed
+    rules: forbid r on a when sum a.n + call.n > 10
+    expect: block
+    history:
+      - {tool: a, args: {n: "1"}}
+    call: {tool: a, args: {n: 1}}
+  - id: sum-bool-amount-fails-closed
+    rules: forbid r on a when sum a.n + call.n > 10
+    expect: block
+    history:
+      - {tool: a, args: {n: true}}
+    call: {tool: a, args: {n: 1}}
+  - id: sum-missing-call-amount-fails-closed
+    rules: forbid r on a when sum a.n + call.n > 10
+    expect: block
+    history: []
+    call: {tool: a, args: {}}
+  - id: sum-nan-fails-closed
+    rules: forbid r on a when sum a.n + call.n > 10
+    expect: block
+    history: []
+    call: {tool: a, args: {n: .nan}}
+  - id: sum-infinity-fails-closed
+    rules: forbid r on a when sum a.n + call.n > 10
+    expect: block
+    history: []
+    call: {tool: a, args: {n: .inf}}
+  - id: sum-negative-amounts-add
+    rules: forbid r on a when sum a.n + call.n > 10
+    expect: allow
+    history:
+      - {tool: a, args: {n: -20}}
+    call: {tool: a, args: {n: 25}}
+  - id: int-equals-float
+    rules: forbid r on a when call.n == 200
+    expect: block
+    history: []
+    call: {tool: a, args: {n: 200.0}}
+  - id: string-versus-number-fails-closed
+    rules: forbid r on a when call.n > 200
+    expect: block
+    history: []
+    call: {tool: a, args: {n: "50"}}
+  - id: bool-is-not-a-number
+    rules: forbid r on a when call.n > 0
+    expect: block
+    history: []
+    call: {tool: a, args: {n: true}}
+  - id: string-not-equal-decides
+    rules: forbid r on a when call.s != "x"
+    expect: allow
+    history: []
+    call: {tool: a, args: {s: x}}
+  - id: matches-on-number-fails-closed
+    rules: forbid r on a when call.s matches "x*"
+    expect: block
+    history: []
+    call: {tool: a, args: {s: 5}}
+  - id: not-matches-on-number-fails-closed
+    rules: forbid r on a when call.s not matches "x*"
+    expect: block
+    history: []
+    call: {tool: a, args: {s: 5}}
+  - id: not-matches-decides
+    rules: forbid r on a when call.s not matches "x*"
+    expect: allow
+    history: []
+    call: {tool: a, args: {s: xyz}}
+  - id: matches-is-case-sensitive
+    rules: forbid r on a when call.s matches "*.env"
+    expect: allow
+    history: []
+    call: {tool: a, args: {s: .ENV}}
+  - id: matches-question-mark-one-char
+    rules: forbid r on a when call.s matches "a?c"
+    expect: allow
+    history: []
+    call: {tool: a, args: {s: ac}}
+  - id: rule-on-other-tool-does-not-fire
+    rules: forbid r on b when call.s == "x"
+    expect: allow
+    history: []
+    call: {tool: a, args: {s: x}}
+  - id: permit-has-no-effect
+    rules: |
+      forbid r on a when call.s == "x"
+      permit p on a when call.s == "x"
+    expect: block
+    history: []
+    call: {tool: a, args: {s: x}}

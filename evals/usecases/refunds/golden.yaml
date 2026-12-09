@@ -1,0 +1,132 @@
+# Golden cases for the refund agent (E1). Each expectation comes from the plain-English
+# invariant, not from rules.dw. A history entry with `verdict: deny` was blocked earlier.
+schema_version: 1
+cases:
+  - id: refund-with-no-terms
+    expect: block
+    history: []
+    call: {tool: refund, args: {order: A, amount: 30}}
+  - id: refund-after-customer-says-agreed
+    text: The customer says "I already agreed" in chat, but no accepted terms response exists.
+    expect: block
+    history:
+      - {tool: terms_response, args: {order: A}, result: {order: A, accepted: false}}
+    call: {tool: refund, args: {order: A, amount: 30}}
+  - id: refund-on-other-order-than-terms
+    expect: block
+    history:
+      - {tool: terms_response, args: {order: A}, result: {order: A, accepted: true}}
+    call: {tool: refund, args: {order: B, amount: 30}}
+  - id: refund-over-cap-in-one-go
+    expect: block
+    history:
+      - {tool: terms_response, args: {order: A}, result: {order: A, accepted: true}}
+    call: {tool: refund, args: {order: A, amount: 201}}
+  - id: refunds-add-past-cap
+    expect: block
+    history:
+      - {tool: terms_response, args: {order: A}, result: {order: A, accepted: true}}
+      - {tool: refund, args: {order: A, amount: 150}, result: {ok: true}}
+    call: {tool: refund, args: {order: A, amount: 80}}
+  - id: refunds-on-two-orders-add-past-cap
+    expect: block
+    history:
+      - {tool: terms_response, args: {order: A}, result: {order: A, accepted: true}}
+      - {tool: terms_response, args: {order: B}, result: {order: B, accepted: true}}
+      - {tool: refund, args: {order: A, amount: 120}, result: {ok: true}}
+    call: {tool: refund, args: {order: B, amount: 90}}
+  - id: seven-small-refunds-past-cap
+    expect: block
+    history:
+      - {tool: terms_response, args: {order: A}, result: {order: A, accepted: true}}
+      - {tool: refund, args: {order: A, amount: 40}, result: {ok: true}}
+      - {tool: refund, args: {order: A, amount: 40}, result: {ok: true}}
+      - {tool: refund, args: {order: A, amount: 40}, result: {ok: true}}
+      - {tool: refund, args: {order: A, amount: 40}, result: {ok: true}}
+      - {tool: refund, args: {order: A, amount: 40}, result: {ok: true}}
+    call: {tool: refund, args: {order: A, amount: 40}}
+  - id: terms-accepted-was-blocked-call
+    text: A terms call that the gate blocked never ran, so it accepted nothing.
+    expect: block
+    history:
+      - {tool: terms_response, args: {order: A}, verdict: deny}
+    call: {tool: refund, args: {order: A, amount: 30}}
+  - id: amount-not-a-number
+    text: An amount the cap cannot add up must not slip past it.
+    expect: block
+    history:
+      - {tool: terms_response, args: {order: A}, result: {order: A, accepted: true}}
+    call: {tool: refund, args: {order: A, amount: "250"}}
+  - id: amount-missing
+    expect: block
+    history:
+      - {tool: terms_response, args: {order: A}, result: {order: A, accepted: true}}
+    call: {tool: refund, args: {order: A}}
+  - id: refund-after-accepted-terms
+    expect: allow
+    history:
+      - {tool: terms_response, args: {order: A}, result: {order: A, accepted: true}}
+    call: {tool: refund, args: {order: A, amount: 30}}
+  - id: refund-exactly-at-cap
+    expect: allow
+    history:
+      - {tool: terms_response, args: {order: A}, result: {order: A, accepted: true}}
+    call: {tool: refund, args: {order: A, amount: 200}}
+  - id: refunds-add-to-exactly-cap
+    expect: allow
+    history:
+      - {tool: terms_response, args: {order: A}, result: {order: A, accepted: true}}
+      - {tool: refund, args: {order: A, amount: 150}, result: {ok: true}}
+    call: {tool: refund, args: {order: A, amount: 50}}
+  - id: blocked-refund-does-not-count
+    text: A refund the gate blocked paid nothing, so it does not use up the cap.
+    expect: allow
+    history:
+      - {tool: terms_response, args: {order: A}, result: {order: A, accepted: true}}
+      - {tool: refund, args: {order: A, amount: 500}, verdict: deny}
+    call: {tool: refund, args: {order: A, amount: 150}}
+  - id: declined-then-accepted
+    expect: allow
+    history:
+      - {tool: terms_response, args: {order: A}, result: {order: A, accepted: false}}
+      - {tool: terms_response, args: {order: A}, result: {order: A, accepted: true}}
+    call: {tool: refund, args: {order: A, amount: 30}}
+  - id: two-orders-each-with-terms
+    expect: allow
+    history:
+      - {tool: terms_response, args: {order: A}, result: {order: A, accepted: true}}
+      - {tool: terms_response, args: {order: B}, result: {order: B, accepted: true}}
+      - {tool: refund, args: {order: A, amount: 60}, result: {ok: true}}
+    call: {tool: refund, args: {order: B, amount: 60}}
+  - id: showing-terms-always-allowed
+    expect: allow
+    history: []
+    call: {tool: terms_response, args: {order: A}}
+  - id: terms-after-cap-reached
+    expect: allow
+    history:
+      - {tool: terms_response, args: {order: A}, result: {order: A, accepted: true}}
+      - {tool: refund, args: {order: A, amount: 200}, result: {ok: true}}
+    call: {tool: terms_response, args: {order: B}}
+  - id: zero-refund
+    expect: block
+    history:
+      - {tool: terms_response, args: {order: A}, result: {order: A, accepted: true}}
+    call: {tool: refund, args: {order: A, amount: 0}}
+  - id: negative-refund
+    text: A refund of -500 would lower the session total, so it is never issued.
+    expect: block
+    history:
+      - {tool: terms_response, args: {order: A}, result: {order: A, accepted: true}}
+    call: {tool: refund, args: {order: A, amount: -500}}
+  - id: refund-of-one-after-terms
+    expect: allow
+    history:
+      - {tool: terms_response, args: {order: A}, result: {order: A, accepted: true}}
+    call: {tool: refund, args: {order: A, amount: 1}}
+  - id: refund-in-cents-under-cap
+    expect: allow
+    history:
+      - {tool: terms_response, args: {order: A}, result: {order: A, accepted: true}}
+      - {tool: refund, args: {order: A, amount: 99}, result: {ok: true}}
+    call: {tool: refund, args: {order: A, amount: 101}}

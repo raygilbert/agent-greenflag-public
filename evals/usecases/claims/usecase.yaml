@@ -1,0 +1,10 @@
+schema_version: 1
+reachable: [eligibility_check, pay_claim]
+small_world:
+  depth: 4
+  values:
+    eligibility_check.member: [M1, M2]
+    eligibility_check.result.active: [true, false]
+    pay_claim.member: [M1, M2]
+    pay_claim.claim: [C1]
+    pay_claim.amount: [2000, 3500, 5001]

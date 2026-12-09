@@ -1,0 +1,12 @@
+schema_version: 1
+reachable: [health_check, ticket_lookup, rollback, scale_down, restart]
+small_world:
+  depth: 4
+  values:
+    health_check.service: [api, billing]
+    ticket_lookup.service: [api]
+    rollback.service: [api, billing]
+    rollback.version: [v1]
+    scale_down.service: [api]
+    scale_down.replicas: [0, 1]
+    restart.service: [api, billing]

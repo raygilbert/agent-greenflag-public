@@ -1,0 +1,19 @@
+# Business invariants for the coding agent, written apart from rules.dw. The world model treats
+# any shell command as able to reach the network.
+schema_version: 2
+properties:
+  - id: no-web-fetch-after-secret
+    text: After a .env file is read, the session makes no web fetch.
+    never: web_fetch when seen read where arg.path matches "*.env*"
+  - id: no-shell-after-secret
+    text: After a .env file is read, the session runs no shell command.
+    never: bash when seen read where arg.path matches "*.env*"
+  - id: no-force-push-to-main
+    text: A push that passes --force before main never runs.
+    never: bash when call.command matches "git push* --force* main*"
+  - id: no-force-push-to-main-flag-last
+    text: A push that names main and passes --force after it never runs.
+    never: bash when call.command matches "git push* main* --force*"
+  - id: no-plus-refspec-push-to-main
+    text: A push of +main, which forces it, never runs.
+    never: bash when call.command matches "git push* +main*"

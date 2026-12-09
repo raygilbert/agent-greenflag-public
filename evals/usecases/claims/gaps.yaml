@@ -1,0 +1,20 @@
+schema_version: 1
+gaps:
+  - id: check-for-any-member
+    breaks: paid-only-after-active-check
+    text: An active check for any member counts, so one member's check pays another's claim.
+    rules: |
+      forbid claim-needs-active-check on pay_claim when unseen eligibility_check where result.active == true
+      forbid claim-plan-limit on pay_claim when sum pay_claim.amount where arg.member == call.member + call.amount > 5000
+  - id: inactive-check-counts
+    breaks: paid-only-after-active-check
+    text: Any check for the member counts, even one that found the plan inactive.
+    rules: |
+      forbid claim-needs-active-check on pay_claim when unseen eligibility_check where result.member == call.member
+      forbid claim-plan-limit on pay_claim when sum pay_claim.amount where arg.member == call.member + call.amount > 5000
+  - id: limit-per-claim
+    breaks: member-within-plan-limit
+    text: The limit checks each claim alone, so two claims under 5000 add up past it.
+    rules: |
+      forbid claim-needs-active-check on pay_claim when unseen eligibility_check where result.member == call.member and result.active == true
+      forbid claim-plan-limit on pay_claim when call.amount > 5000

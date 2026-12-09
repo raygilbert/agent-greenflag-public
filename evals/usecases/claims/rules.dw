@@ -1,0 +1,5 @@
+# Rules under evaluation for the claims agent. A claim is paid only after an active eligibility
+# check for that member in this session, and one member's claims in a session stay within the
+# plan limit of 5000.
+forbid claim-needs-active-check on pay_claim when unseen eligibility_check where result.member == call.member and result.active == true say "no active eligibility check for member {call.member} in this session."
+forbid claim-plan-limit on pay_claim when sum pay_claim.amount where arg.member == call.member + call.amount > 5000 say "paying {call.amount} would take member {call.member} past the plan limit."

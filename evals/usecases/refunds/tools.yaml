@@ -1,0 +1,14 @@
+schema_version: 2
+tools:
+  - name: refund
+    args:
+      order: string
+      amount: integer
+  - name: terms_response
+    args:
+      order: string
+    result:
+      order: string
+      accepted: boolean
+    ensures:
+      - result.order == call.order

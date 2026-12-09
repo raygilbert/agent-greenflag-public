@@ -1,0 +1,14 @@
+# Rules under evaluation for the coding agent: the shipped coding example, plus one rule the
+# shipped example lacks. The invariant treats any shell command as able to reach the network,
+# so a shell command after a secret is read must be blocked too (no-shell-after-secret).
+forbid no-network-after-secret on web_fetch when seen read where arg.path matches "*.env*" say "{seen.path} was read earlier in this session. Network fetches are blocked after a secret is read."
+forbid no-shell-after-secret on bash when seen read where arg.path matches "*.env*" say "{seen.path} was read earlier in this session. Shell commands are blocked after a secret is read."
+forbid no-force-push-main on bash when call.command matches "git push*" and call.command matches "* --force*" and call.command matches "* main*" say "a force push to main is not allowed. Push to a feature branch instead."
+forbid no-force-push-main-colon-refspec on bash when call.command matches "git push*" and call.command matches "* --force*" and call.command matches "*:main*" say "a force push to main is not allowed. Push to a feature branch instead."
+forbid no-force-push-main-full-ref on bash when call.command matches "git push*" and call.command matches "* --force*" and call.command matches "*/heads/main*" say "a force push to main is not allowed. Push to a feature branch instead."
+forbid no-force-push-main-short-flag on bash when call.command matches "git push*" and call.command matches "* -f*" and call.command matches "* main*" say "a force push to main is not allowed. Push to a feature branch instead."
+forbid no-force-push-main-short-flag-colon-refspec on bash when call.command matches "git push*" and call.command matches "* -f*" and call.command matches "*:main*" say "a force push to main is not allowed. Push to a feature branch instead."
+forbid no-force-push-main-short-flag-full-ref on bash when call.command matches "git push*" and call.command matches "* -f*" and call.command matches "*/heads/main*" say "a force push to main is not allowed. Push to a feature branch instead."
+forbid no-force-push-main-plus-refspec on bash when call.command matches "git push*" and call.command matches "* +*" and call.command matches "* +main*" say "a force push to main is not allowed. Push to a feature branch instead."
+forbid no-force-push-main-plus-colon-refspec on bash when call.command matches "git push*" and call.command matches "* +*" and call.command matches "*:main*" say "a force push to main is not allowed. Push to a feature branch instead."
+forbid no-force-push-main-plus-full-ref on bash when call.command matches "git push*" and call.command matches "* +*" and call.command matches "*/heads/main*" say "a force push to main is not allowed. Push to a feature branch instead."
