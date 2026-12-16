@@ -16,8 +16,20 @@ Fail closed. The importer raises ImportError_ and writes nothing for:
 - a file with no message lines (so a plain text file is not a transcript);
 - a sessionId that is not a session id, or that changes within the file. With no sessionId at
   all, the file stem is the session id and must pass SESSION_ID_PATTERN;
-- a tool_use with a missing or non-string id, name, or input, or a duplicate id;
-- a tool_result with no earlier tool_use of that id, or a second result for one id;
+- a tool_use with a missing or non-string id, name, or input, or a repeated id whose call
+  differs from the first;
+- a tool_result with no earlier tool_use of that id, or a second result for one id that differs
+  from the first.
+
+Only conversation records are read: a record whose `type` is set to anything but `assistant` or
+`user` (such as `api-request-blob`, a stored copy of an API request) is skipped, because it
+repeats calls that already appear in the conversation. A record with no `type` is read.
+
+Exact repeats are skipped. Claude Code can write the same tool_use or tool_result line more than
+once in one transcript; a repeat that matches the first copy adds no call, so it is dropped
+rather than refusing the whole session. A repeat that differs is still refused, because the
+importer cannot tell which copy ran.
+
 - a tool_use whose tool_input the mapping refuses (an unknown key for a mapped tool), because
   the live hook would deny that call too.
 
@@ -49,6 +61,10 @@ from agent_greenflag.traces import event_to_record, write_events
 from agent_greenflag.workspace import SESSION_ID_PATTERN, SymlinkError, refuse_symlink
 
 MAX_LINE_BYTES = 8 << 20
+# Record types that hold the conversation itself. Claude Code also writes other records with a
+# message in them, such as `api-request-blob`, a copy of the history sent with one API request;
+# reading those would count every earlier call again.
+CONVERSATION_TYPES = frozenset({"assistant", "user"})
 IMPORTED_VERDICT = Verdict(allowed=True, rule_ids=(), reason=IMPORTED_REASON)
 
 
@@ -102,7 +118,7 @@ def read_transcript(src: Path) -> Transcript:
                 record = _parse_object(raw, where)
                 session = _take_session(record, where, session)
                 message = record.get("message")
-                if not isinstance(message, dict):
+                if not isinstance(message, dict) or not _is_conversation(record):
                     continue
                 message_lines += 1
                 _take_blocks(message, record, where, uses, ordered)
@@ -237,6 +253,12 @@ def _session_from_name(src: Path) -> str:
     return stem
 
 
+def _is_conversation(record: Mapping[str, object]) -> bool:
+    """A record with no type is read too, so a hand-made transcript without types still imports."""
+    kind = record.get("type")
+    return kind is None or kind in CONVERSATION_TYPES
+
+
 def _take_blocks(
     message: Mapping[str, object],
     record: Mapping[str, object],
@@ -274,12 +296,14 @@ def _add_tool_use(
         raise ImportError_(f"{where}: tool_use name must be a non-empty string")
     if not isinstance(tool_input, dict):
         raise ImportError_(f"{where}: tool_use input must be a JSON object")
-    if tool_use_id in uses:
-        raise ImportError_(f"{where}: duplicate tool_use id {tool_use_id!r}")
     try:
         call = call_for_tool(name, tool_input)
     except CallShapeError as err:
         raise ImportError_(f"{where}: {err}") from err
+    if tool_use_id in uses:
+        if uses[tool_use_id].call == call:
+            return
+        raise ImportError_(f"{where}: duplicate tool_use id {tool_use_id!r} with a different call")
     use = _ToolUse(tool_use_id=tool_use_id, ts=ts, call=call)
     uses[tool_use_id] = use
     ordered.append(use)
@@ -290,9 +314,14 @@ def _set_tool_result(block: Mapping[str, object], where: str, uses: dict[str, _T
     if not isinstance(tool_use_id, str) or tool_use_id not in uses:
         raise ImportError_(f"{where}: tool_result has no earlier tool_use with that id")
     use = uses[tool_use_id]
+    text = _result_text(block.get("content"), where)
     if use.result is not None:
-        raise ImportError_(f"{where}: second tool_result for tool_use id {tool_use_id!r}")
-    use.result = _result_text(block.get("content"), where)
+        if use.result == text:
+            return
+        raise ImportError_(
+            f"{where}: second tool_result for tool_use id {tool_use_id!r} with different content"
+        )
+    use.result = text
 
 
 def _result_text(content: object, where: str) -> str:

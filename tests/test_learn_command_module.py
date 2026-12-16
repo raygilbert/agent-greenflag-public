@@ -320,6 +320,16 @@ def test_a_non_redundancy_drop_is_counted_by_reason(
     )
 
 
+def test_a_prover_timeout_says_to_raise_the_timeout(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(command, "verify_candidate", lambda *_a, **_k: _failing("prover-unknown"))
+    assert _learn(_oncall(tmp_path_factory), "traces/").err == (
+        "dropped 3 candidates: prover-unknown 3\n"
+        "prover-unknown: the prover ran out of time; a larger --timeout may verify it\n"
+    )
+
+
 def test_blocked_examples_are_truncated_to_five(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:

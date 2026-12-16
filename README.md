@@ -18,6 +18,8 @@ agent-greenflag is built around four realistic use cases: a store's refund agent
 
 ## Try it
 
+If you use Claude Code, [GETTING_STARTED.md](GETTING_STARTED.md) is the better first hour: it runs agent-greenflag on your own past sessions, proves a few promises, shows what a new rule would cost you, and then turns on the live gate in one repository. The rest of this section uses the synthetic examples.
+
 Python 3.11 or newer and [uv](https://docs.astral.sh/uv/). agent-greenflag is not published to PyPI yet, so install it from a clone:
 
 ```
@@ -195,14 +197,14 @@ Read these before you rely on it.
 - **The hook was checked against a live Claude Code session once** (version 2.1.336, headless `claude -p`, haiku). Reading an absolute `.env` path matched the `*.env*` glob, a later WebFetch was denied with the rule's reason, and a WebFetch in a fresh session was allowed. Other versions, other tools and interactive mode are untested.
 - **Results are what the tool reports.** agent-greenflag trusts them. PostToolUse matches the last unrecorded call with the same tool and arguments, so identical parallel calls can be ambiguous.
 - **MCP proxy:** stdio only, one upstream server, only `tools/call` is decided, 1 MiB frame cap, server-initiated requests pass through untouched.
-- **Importer:** keeps tool results as text, drops `is_error`, and reads the whole transcript into memory.
+- **Importer:** keeps tool results as text, drops `is_error`, and reads the whole transcript into memory. It reads only `assistant` and `user` records, because Claude Code also stores copies of each API request that repeat earlier calls. An exact repeat of a call or result is skipped, and a repeat that differs refuses the whole file.
 - **POSIX only.** The hook and proxy lock files with `fcntl`. Windows is best effort and untested. Symlink checks are check-then-use.
 - **Benchmark numbers come from one machine.**
 - **Proofs assume well-typed, complete arguments.** The live gate does not enforce `tools.yaml` types, so a call with a missing or off-type argument can behave differently from what was proved. `check` prints a note saying so.
 - **Declare money as `integer`.** A `sum` over a `number` field is reported as not proved.
 - **A glob with `[`** in a rule or property cannot be proved (reported as not proved).
 - **Counterexample values** are whatever the solver picks, such as an empty order id.
-- **Learn is a floor check.** It runs on synthetic data we wrote, with no model. It mines only "A before B" and per-session count caps, and proposes only `forbid` rules. It has no time windows, so the on-call restart limit is per session, not per hour.
+- **Learn is a floor check.** It runs on synthetic data we wrote, with no model. It mines only "A before B" and per-session count caps, and proposes only `forbid` rules. It needs at least one session marked as an incident with `mark`: with none, it proposes nothing. A candidate the prover cannot settle within `--timeout` is dropped as `prover-unknown`, so raise `--timeout` before concluding there is nothing to learn. It has no time windows, so the on-call restart limit is per session, not per hour.
 - **`review --by` is self-asserted.** The name in `decisions.jsonl` is whatever the person typed.
 - **Approve is strict about changes.** Any edit to a rule file other than `learned.dw`, even a comment, makes older proposals stale: run `learn` again. `learn --rules` pointed at a single file produces proposals that `review` always treats as stale.
 - **`replay` and `learn` read `interventions.jsonl` from the current folder.** Replay from another folder and the incident labels are dropped.

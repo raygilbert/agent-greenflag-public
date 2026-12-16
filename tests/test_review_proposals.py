@@ -185,7 +185,9 @@ class TestNoProposalsYet:
         assert run.code == 0
 
     def test_the_output_says_what_to_run(self, run: Run) -> None:
-        assert run.lines == ["No proposals. Run greenflag learn traces/"]
+        assert run.lines == [
+            "No proposals. Run greenflag learn on your traces folder first (default traces/)"
+        ]
 
 
 class TestUnknownId:

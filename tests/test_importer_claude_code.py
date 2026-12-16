@@ -138,11 +138,49 @@ class TestRefusedInput:
         with pytest.raises(ImportError_, match="tool_use input must be a JSON object"):
             import_transcript(src)
 
-    def test_a_duplicate_tool_use_id_is_refused(self, tmp_path: Path) -> None:
+    def test_a_duplicate_tool_use_id_with_a_different_call_is_refused(self, tmp_path: Path) -> None:
         rows = [_use("a", "Read", {"file_path": "x"}), _use("a", "Read", {"file_path": "y"})]
         src = _write_rows(tmp_path / "s.jsonl", rows)
-        with pytest.raises(ImportError_, match="duplicate tool_use id 'a'"):
+        with pytest.raises(ImportError_, match="duplicate tool_use id 'a' with a different call"):
             import_transcript(src)
+
+    def test_records_that_are_not_conversation_are_skipped(self, tmp_path: Path) -> None:
+        use, result = _use("a", "Read", {"file_path": "x"}), _result("a", "one")
+        blob = {
+            "type": "api-request-blob",
+            "hash": "h1",
+            "sessionId": SESSION,
+            "message": {"role": "assistant", "content": [use["message"]["content"][0]]},
+        }
+        changed = {
+            **blob,
+            "message": {
+                "role": "assistant",
+                "content": [
+                    {"type": "tool_use", "id": "a", "name": "Read", "input": {"file_path": "other"}}
+                ],
+            },
+        }
+        src = _write_rows(tmp_path / "s.jsonl", [use, blob, changed, result, blob])
+        records = import_transcript(src)
+        assert [(r["args"], r["result"]) for r in records] == [({"path": "x"}, "one")]
+
+    def test_a_file_with_only_records_that_are_not_conversation_is_refused(
+        self, tmp_path: Path
+    ) -> None:
+        blob = {"type": "api-request-blob", "sessionId": SESSION, "message": {"content": []}}
+        src = _write_rows(tmp_path / "s.jsonl", [blob])
+        with pytest.raises(ImportError_, match="no message lines"):
+            import_transcript(src)
+
+    def test_an_exact_repeat_of_a_tool_use_and_its_result_is_skipped(self, tmp_path: Path) -> None:
+        use, result = _use("a", "Read", {"file_path": "x"}), _result("a", "one")
+        rows = [use, use, result, result, _use("b", "Read", {"file_path": "y"})]
+        src = _write_rows(tmp_path / "s.jsonl", rows)
+        records = import_transcript(src)
+        assert [r["seq"] for r in records] == [0, 1]
+        assert [r["args"] for r in records] == [{"path": "x"}, {"path": "y"}]
+        assert [r["result"] for r in records] == ["one", None]
 
     def test_a_result_with_no_earlier_use_is_refused(self, tmp_path: Path) -> None:
         src = _write_rows(tmp_path / "s.jsonl", [_result("ghost", "x"), _use("a", "Read", {})])
@@ -152,7 +190,7 @@ class TestRefusedInput:
     def test_a_second_result_for_one_use_is_refused(self, tmp_path: Path) -> None:
         rows = [_use("a", "Read", {"file_path": "x"}), _result("a", "one"), _result("a", "two")]
         src = _write_rows(tmp_path / "s.jsonl", rows)
-        with pytest.raises(ImportError_, match="second tool_result"):
+        with pytest.raises(ImportError_, match="second tool_result .* with different content"):
             import_transcript(src)
 
     def test_an_unknown_key_on_a_mapped_tool_is_refused(self, tmp_path: Path) -> None:

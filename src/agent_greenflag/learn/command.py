@@ -4,7 +4,8 @@ Steps: read inputs and every trace (nothing is written before all of them read),
 candidates a person already decided, keep the first 10 by rule id, verify them, then write one
 proposals/<id>.json per verified rule and print a short block for each. The cap of 10 applies to
 the sorted candidates before verification, so a dropped one does not let an 11th in. A candidate
-that fails verification is counted by reason on one stderr line.
+that fails verification is counted by reason on one stderr line. When the prover ran out of time
+on any of them, a second line says that a larger --timeout may verify it.
 
 Each file is written atomically, but the writes are one by one: if the k-th write fails, learn
 exits 2 and the k-1 proposals already written stay. Exit 0 on success (also with no proposals),
@@ -47,6 +48,7 @@ from agent_greenflag.learn.proposals import (
 from agent_greenflag.learn.verify import (
     DEFAULT_DEPTH,
     DEFAULT_TIMEOUT_SECONDS,
+    PROVER_UNKNOWN,
     BlockedSession,
     InputsError,
     VerifyResult,
@@ -199,6 +201,11 @@ def _report_drops(dropped: Counter[str]) -> None:
     parts = ", ".join(f"{reason} {count}" for reason, count in sorted(dropped.items()))
     noun = "candidate" if sum(dropped.values()) == 1 else "candidates"
     print(f"dropped {sum(dropped.values())} {noun}: {parts}", file=sys.stderr)
+    if dropped[PROVER_UNKNOWN]:
+        print(
+            f"{PROVER_UNKNOWN}: the prover ran out of time; a larger --timeout may verify it",
+            file=sys.stderr,
+        )
 
 
 def _report_marked_sessions(incidents: frozenset[str], sessions: Sequence[_Session]) -> None:

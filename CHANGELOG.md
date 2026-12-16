@@ -2,6 +2,16 @@
 
 Each release of agent-greenflag is listed here, newest first. The version in `pyproject.toml` matches the release tag.
 
+## 0.1.2 (2026-12-16)
+
+Fixes found by running agent-greenflag on a real Claude Code history of 186 sessions, where only 37 imported before these changes and 185 after (the last is an empty file).
+
+- **Import:** reads only `assistant` and `user` records. Claude Code also stores copies of each API request, which repeat earlier tool calls and made real transcripts fail as duplicates. An exact repeat of a call or result is now skipped; a repeat that differs still refuses the file.
+- **Tool parameters:** Read `allow_large` and `pages`, WebFetch `offset` and Bash `dangerouslyDisableSandbox` are now known, so the importer accepts them and the live hook no longer denies calls that use them. Bash's becomes the rule argument `dangerously_disable_sandbox`, so a rule can forbid it.
+- **Learn:** when the prover runs out of time on a candidate, learn now says that a larger `--timeout` may verify it.
+- **Getting started:** a new `GETTING_STARTED.md` runs agent-greenflag on your own Claude Code sessions: import, replay, prove, find out what a rule costs, learn, then turn on the live gate in one repository.
+- **Review:** with no proposals, the hint names the default folder instead of telling you to run learn on `traces/`.
+
 ## 0.1.1 (2026-12-09)
 
 No change to how agent-greenflag works. This release adds the Google Search Console verification file at the root of the repository, so that Google can confirm who owns the project site and list it in search results.

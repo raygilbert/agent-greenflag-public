@@ -19,9 +19,22 @@ from agent_greenflag.model import Call
 # reference (https://code.claude.com/docs/en/tools-reference.md): Bash documents `command`,
 # `timeout`, `run_in_background`. The other keys come from the tool schemas, not from that page:
 # Read `file_path`, `offset`, `limit`; WebFetch `url`, `prompt`; Bash `description`.
+# Added 2026-12-16 from real transcripts that the importer refused: Read `allow_large`, WebFetch
+# `offset`, Bash `dangerouslyDisableSandbox`. Read `pages` was added from the current Read schema
+# at the same time, so a PDF read does not trip the live hook. A camelCase key becomes a
+# snake_case argument, like the others.
 CLAUDE_CODE_TOOLS: Mapping[str, tuple[str, Mapping[str, str]]] = {
-    "Read": ("read", {"file_path": "path", "offset": "offset", "limit": "limit"}),
-    "WebFetch": ("web_fetch", {"url": "url", "prompt": "prompt"}),
+    "Read": (
+        "read",
+        {
+            "file_path": "path",
+            "offset": "offset",
+            "limit": "limit",
+            "pages": "pages",
+            "allow_large": "allow_large",
+        },
+    ),
+    "WebFetch": ("web_fetch", {"url": "url", "prompt": "prompt", "offset": "offset"}),
     "Bash": (
         "bash",
         {
@@ -29,6 +42,7 @@ CLAUDE_CODE_TOOLS: Mapping[str, tuple[str, Mapping[str, str]]] = {
             "timeout": "timeout",
             "run_in_background": "run_in_background",
             "description": "description",
+            "dangerouslyDisableSandbox": "dangerously_disable_sandbox",
         },
     ),
 }

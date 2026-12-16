@@ -70,7 +70,7 @@ MAX_DEPTH = 32
 DEFAULT_TRACES_ARG = "traces"
 DEFAULT_PROPERTIES = Path("properties.yaml")
 DEFAULT_TOOLS = Path("tools.yaml")
-NO_PROPOSALS = "No proposals. Run greenflag learn traces/"
+NO_PROPOSALS = "No proposals. Run greenflag learn on your traces folder first (default traces/)"
 # Verify reasons that mean the rule files moved on after learn wrote the proposal.
 RULES_CHANGED_REASONS = frozenset({ALREADY_ENFORCED, DUPLICATE_ID})
 STALE_PROPOSAL = f"rules changed since this proposal, re-run greenflag learn {DEFAULT_TRACES_ARG}/"

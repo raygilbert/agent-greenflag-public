@@ -148,9 +148,12 @@ def _join_key(value: object) -> _JoinKey | None:
 
 
 class _SessionIndex:
-    """One session's allowed events, indexed so a pattern check is linear in the target calls."""
+    """One session's allowed events, indexed so a pattern check is linear in the target calls.
 
-    def __init__(self, session: Sequence[Event]) -> None:
+    Only the argument names in `wanted` (per tool) are indexed: those are the only joins a
+    miner tries, and a call can carry far more arguments than that (MAX_JOIN_ARGS)."""
+
+    def __init__(self, session: Sequence[Event], wanted: Mapping[str, Collection[str]]) -> None:
         self.session_id = session[0].session
         self.positions: dict[str, list[int]] = {}
         self.first_by_tool: dict[str, int] = {}
@@ -163,8 +166,11 @@ class _SessionIndex:
             self.args.append(event.call.args)
             self.positions.setdefault(tool, []).append(index)
             self.first_by_tool.setdefault(tool, index)
-            for name, value in event.call.args.items():
-                key = _join_key(value)
+            args = event.call.args
+            for name in wanted.get(tool, ()):
+                if name not in args:
+                    continue
+                key = _join_key(args[name])
                 if key is not None:
                     self.first_by_value.setdefault((tool, name, key), index)
                     counts[(tool, name, key)] += 1
@@ -265,15 +271,24 @@ def mine_precedes(
     openers = _openers(cleaned)
     names = _arg_names(cleaned)
     tools = sorted(set(names) & set(modeled_tools) - openers)
-    normal = [_SessionIndex(s) for s in cleaned if s[0].session not in incident_sessions]
-    incident = [_SessionIndex(s) for s in cleaned if s[0].session in incident_sessions]
+    joins = {
+        (tool, required): sorted(names[tool] & names[required])[:MAX_JOIN_ARGS]
+        for tool in tools
+        for required in tools
+        if required != tool
+    }
+    wanted: dict[str, set[str]] = {}
+    for (_, required), tried in joins.items():
+        wanted.setdefault(required, set()).update(tried)
+    normal = [_SessionIndex(s, wanted) for s in cleaned if s[0].session not in incident_sessions]
+    incident = [_SessionIndex(s, wanted) for s in cleaned if s[0].session in incident_sessions]
     found: list[Candidate] = []
     for tool in tools:
         options = (
             candidate
             for required in tools
             if required != tool
-            for join in [*sorted(names[tool] & names[required])[:MAX_JOIN_ARGS], None]
+            for join in [*joins[(tool, required)], None]
             if (candidate := _candidate(tool, required, join, normal, incident)) is not None
         )
         best = min(
@@ -360,11 +375,12 @@ def mine_count_caps(
     openers = _openers(cleaned)
     names = _arg_names(cleaned)
     tools = sorted(set(names) & set(modeled_tools) - openers)
-    normal = [_SessionIndex(s) for s in cleaned if s[0].session not in incident_sessions]
-    incident = [_SessionIndex(s) for s in cleaned if s[0].session in incident_sessions]
+    joins = {tool: sorted(names[tool])[:MAX_JOIN_ARGS] for tool in tools}
+    normal = [_SessionIndex(s, joins) for s in cleaned if s[0].session not in incident_sessions]
+    incident = [_SessionIndex(s, joins) for s in cleaned if s[0].session in incident_sessions]
     found: list[Candidate] = []
     for tool in tools:
-        for join in [*sorted(names[tool])[:MAX_JOIN_ARGS], None]:
+        for join in [*joins[tool], None]:
             candidate = _count_candidate(tool, join, normal, incident)
             if candidate is not None:
                 found.append(candidate)
