@@ -211,8 +211,8 @@ def test_a_file_with_no_declaration_is_version_one() -> None:
 
 
 def test_an_unsupported_version_names_file_and_line() -> None:
-    error = _syntax_error("version 2\npermit a on t\n")
-    assert str(error) == "refunds.dw:1: unsupported rule file version 2"
+    error = _syntax_error("version 3\npermit a on t\n")
+    assert str(error) == "refunds.dw:1: unsupported rule file version 3"
 
 
 def test_a_version_after_the_first_rule_is_refused() -> None:

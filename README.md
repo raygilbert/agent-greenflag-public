@@ -2,7 +2,7 @@
 
 Free, local tooling that keeps AI agents inside rules they cannot break, proves the rules hold, and suggests new rules from what the agent actually did.
 
-**Status:** early release, version 0.1.1. The gate, replay, the Claude Code importer, `check`, `learn`, `review`, `diff` and `mark` all work today. Time windows in rules (`within`) and `diff --tools` are not built yet. The [eval design](docs/EVAL_DESIGN.md) sets out how agent-greenflag is shown to work, and the eval suite in `evals/` runs evals E1 to E15 from it. Each release is described in the [changelog](CHANGELOG.md).
+**Status:** early release. The gate, replay, the Claude Code importer, `check`, `learn`, `review`, `diff` and `mark` all work today, along with time windows in rules (`within`), nested arguments and a Python library. `diff --tools` is not built yet. The [eval design](docs/EVAL_DESIGN.md) sets out how agent-greenflag is shown to work, and the eval suite in `evals/` runs evals E1 to E15 from it. Each release is described in the [changelog](CHANGELOG.md).
 
 ## Why
 
@@ -142,7 +142,20 @@ no change over 50 sessions, 812 calls
 
 Each differing session is listed once, at its first call that changed outcome. Exit 0 means no change, 1 means a call or a rule changed, and 2 means the diff cannot run. `diff` writes nothing.
 
-"No change" means no change on these traces. A rule edit can still change a call that the traces never made. `diff` has no time windows and no `--tools` option yet. It replays every session in the traces folder.
+"No change" means no change on these traces. A rule edit can still change a call that the traces never made. `diff` decides each call at its recorded time, so windowed rules compare correctly. It has no `--tools` option yet. It replays every session in the traces folder.
+
+## Time windows and nested arguments
+
+A version 2 rule file can limit a look-back to recent calls. Put `version 2` before the first rule, then end a `seen`, `unseen`, `count` or `sum` condition with `within` and a span such as `30s`, `10m`, `1h` or `7d` (at most `366d`):
+
+```
+version 2
+forbid restart-budget on restart when count restart where arg.service == call.service >= 3 within 1h say "too many restarts of {call.service} this hour"
+```
+
+An earlier call counts when it ran at most that long before the call being decided, the edge included. The gate measures from its own clock and stamps each traced call with that same reading, while `replay` and `diff` use each event's recorded time. When a time is missing, unreadable or in the future, the window cannot be known, so a windowed rule denies and the reason says why. `check` proves windowed rules and properties and prints counterexample times in UTC. A version 1 file means what it always meant, and `within` in one is refused.
+
+A dotted name reaches inside an argument or a result: `call.details.kind` and `arg.details.kind` read `{"details": {"kind": "medication"}}`. To prove rules over such a field, declare it in `tools.yaml` with the same dotted name (`details.kind: string`). If a call carries both a flat `details.kind` key and a nested value that disagree, the value is ambiguous and the rule fails closed.
 
 ## Use cases
 
@@ -175,6 +188,21 @@ The hook runs bare `greenflag`, so install it with `uv tool install .` first. Ex
 
 **MCP proxy.** `greenflag serve --rules rules/refunds.dw -- <your MCP server command>` sits between an MCP client and one stdio MCP server and decides every `tools/call`. A denied call is returned to the client as a tool error and never reaches the server. The `--help` example uses `cat` as the server, which only checks the wiring.
 
+**Python library.** Any agent written in Python can ask the gate before each tool call, with no hook or proxy in between. This is the way in for an agent that is not Claude Code, or for a server that cannot sit behind a stdio proxy:
+
+```python
+from agent_greenflag.gate import SessionGate, load_rules
+
+gate = SessionGate(load_rules("rules/"), traces="traces/")
+verdict = gate.decide(session_id, {"tool": "bash", "args": {"command": command}})
+if verdict.allowed:
+    gate.record_result(session_id, {"tool": "bash", "args": {"command": command}}, output)
+else:
+    tell_the_model(verdict.reason)
+```
+
+`SessionGate` keeps each session's history in `traces/<session>.jsonl`, the same files the hook writes, so `replay`, `learn` and `mark` work on them unchanged. An application that already stores its agent's calls can use `Gate` instead and pass the history to each `decide(history, call)`. Both deny on any error rather than raise. The names in `agent_greenflag.gate.__all__` are the stable interface. [examples/python_agent.py](examples/python_agent.py) runs a small scripted agent through two rules.
+
 **Import a past session.** `greenflag import session.jsonl` turns a Claude Code transcript into `traces/<session>.jsonl`. Then run `replay` to see what the current rules would have blocked.
 
 Imported sessions were already executed, so `replay` counts them apart. When any are present the summary ends with `, N imported` (for example `51 sessions, 5 would be blocked, 0 clean sessions affected, 1 imported`). An imported session the rules would block still counts as blocked and still gives exit 1, but it is never counted as a clean session affected.
@@ -187,7 +215,7 @@ Deciding one call in-process takes about 0.03 ms (p95, one Apple M2 Max), agains
 
 Read these before you rely on it.
 
-- **Rule file version.** A `.dw` file may start with a `version 1` line (blank lines and `#` comments may come before it). No line means version 1. Any other version, a malformed one such as `version 01`, or a misplaced one is refused with `file:line`, and `hook`, `serve` and `replay` then fail closed (a denial or exit 2).
+- **Rule file version.** A `.dw` file may start with a `version 1` or `version 2` line (blank lines and `#` comments may come before it). No line means version 1, and only version 2 may use `within`. Any other version, a malformed one such as `version 01`, or a misplaced one is refused with `file:line`, and `hook`, `serve` and `replay` then fail closed (a denial or exit 2).
 - **Imported-session detection is spoofable and advisory.** A session counts as imported when every event carries the importer's reason text. A hand-written trace can copy it to stay out of the clean-sessions count. It still counts as blocked and the exit code does not change.
 - **Rules engine.** The built-in evaluator runs a small `.dw` subset (`forbid <id> on <tool> when ... say "..."`). It is not the Dogwood engine: Dogwood has no usable Python binding yet. `permit` rules parse but have no effect in v1.
 - **Replay is only as good as `tools.yaml` and the rules.** A rule that does not match how a tool really names its arguments will not fire.
@@ -198,17 +226,18 @@ Read these before you rely on it.
 - **Results are what the tool reports.** agent-greenflag trusts them. PostToolUse matches the last unrecorded call with the same tool and arguments, so identical parallel calls can be ambiguous.
 - **MCP proxy:** stdio only, one upstream server, only `tools/call` is decided, 1 MiB frame cap, server-initiated requests pass through untouched.
 - **Importer:** keeps tool results as text, drops `is_error`, and reads the whole transcript into memory. It reads only `assistant` and `user` records, because Claude Code also stores copies of each API request that repeat earlier calls. An exact repeat of a call or result is skipped, and a repeat that differs refuses the whole file.
-- **POSIX only.** The hook and proxy lock files with `fcntl`. Windows is best effort and untested. Symlink checks are check-then-use.
+- **POSIX only.** The hook, the proxy and `SessionGate` lock files with `fcntl`. Windows is best effort and untested. Symlink checks are check-then-use.
 - **Benchmark numbers come from one machine.**
+- **Time windows trust the timestamps.** A proof assumes every event is stamped, in order, by one clock. The gate stamps calls with the machine's clock, so a clock that jumps back can make an earlier call look like it is in the future, and a windowed rule then denies. A hand-written or dict history without times is denied under a windowed rule.
 - **Proofs assume well-typed, complete arguments.** The live gate does not enforce `tools.yaml` types, so a call with a missing or off-type argument can behave differently from what was proved. `check` prints a note saying so.
 - **Declare money as `integer`.** A `sum` over a `number` field is reported as not proved.
 - **A glob with `[`** in a rule or property cannot be proved (reported as not proved).
 - **Counterexample values** are whatever the solver picks, such as an empty order id.
-- **Learn is a floor check.** It runs on synthetic data we wrote, with no model. It mines only "A before B" and per-session count caps, and proposes only `forbid` rules. It needs at least one session marked as an incident with `mark`: with none, it proposes nothing. A candidate the prover cannot settle within `--timeout` is dropped as `prover-unknown`, so raise `--timeout` before concluding there is nothing to learn. It has no time windows, so the on-call restart limit is per session, not per hour.
+- **Learn is a floor check.** It runs on synthetic data we wrote, with no model. It mines only "A before B" and per-session count caps, and proposes only `forbid` rules. It needs at least one session marked as an incident with `mark`: with none, it proposes nothing. A candidate the prover cannot settle within `--timeout` is dropped as `prover-unknown`, so raise `--timeout` before concluding there is nothing to learn. It does not propose windowed rules, so the on-call restart limit it learns is per session, not per hour.
 - **`review --by` is self-asserted.** The name in `decisions.jsonl` is whatever the person typed.
 - **Approve is strict about changes.** Any edit to a rule file other than `learned.dw`, even a comment, makes older proposals stale: run `learn` again. `learn --rules` pointed at a single file produces proposals that `review` always treats as stale.
 - **`replay` and `learn` read `interventions.jsonl` from the current folder.** Replay from another folder and the incident labels are dropped.
-- **`diff` has no time windows and no `--tools` option.** It replays every session in the traces folder.
+- **`diff` has no `--tools` option.** It replays every session in the traces folder.
 - **Shell reads of secrets are not seen.** `cat .env` through Bash is not a read. The no-network-after-secret rule sees only the Read tool, so a later WebFetch is allowed. Network tools the hook does not map, such as WebSearch, are not checked at all.
 - **Bash commands are only partly normalized.** The normalizer squeezes spaces and drops `git -C <dir>` and `git -c k=v` when they are separate words. These spellings are not collapsed and are allowed: `git -Crepo push -f origin main`, `git --git-dir=<dir> push -f origin main`, `GIT_X=1 git push -f origin main`, `cd x; git push -f origin main`, shell wrappers such as `sh -c '...'`, and aliases.
 - **Force-push gaps.** These are allowed: a quoted ref (`git push --force origin 'main'`), a `-f` inside a combined flag (`git push -uf origin main`), and deleting main (`git push origin :main`, `git push origin --delete main`), because the rules need a force flag. A forced push to a branch whose name starts with `main`, such as `main-fix`, is denied.

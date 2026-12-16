@@ -6,11 +6,13 @@ One rule per line. Blank lines and lines whose first character is `#` are skippe
     version    := "version" digits   (ASCII digits, no leading zero: "1", not "01")
     rule       := effect rule_id "on" tool ["when" condition ("and" condition)*] ["say" string]
     effect     := "permit" | "forbid"
-    condition  := "seen" tool [where]
-                | "unseen" tool [where]
-                | "count" tool [where] comparison integer
-                | "sum" tool "." field [where] ["+" "call." name] comparison number
+    condition  := "seen" tool [where] [within]
+                | "unseen" tool [where] [within]
+                | "count" tool [where] comparison integer [within]
+                | "sum" tool "." field [where] ["+" "call." name] comparison number [within]
                 | "call." name operator value
+    within     := "within" digits unit   (no space between the digits and the unit)
+    unit       := "s" | "m" | "h" | "d"
     where      := "where" test ("and" test)*
     test       := ("arg." name | "result." name) operator value
     operator   := comparison | "matches" | "not" "matches"
@@ -24,8 +26,14 @@ is its negation for strings; the pattern rules are the same.
 A file may declare its rule-language version in one `version N` line before its first rule.
 Blank lines and comments may come before that line. A file with no declaration is version 1.
 The number must be ASCII digits with no leading zero: `version 01` and `version 1.5` are refused
-as malformed. Only version 1 is supported. A declaration after the first rule, a repeated
+as malformed. Versions 1 and 2 are supported. A declaration after the first rule, a repeated
 declaration, a malformed number, and any other number raise RuleSyntaxError.
+
+Version 2 adds one thing: a trailing `within N<unit>` on seen, unseen, count and sum, which
+limits the look-back to earlier events at most N seconds, minutes, hours or days before the call
+(inclusive). N is at least 1 and the window at most 366 days. `within` in a version 1 file raises
+RuleSyntaxError saying it needs version 2, so a version 1 file means what it always meant. The
+parser stores the window in seconds; the engine decides what an event's time is.
 
 `say` gives the denial reason a template. The parser keeps it as written, and the engine fills in
 `{call.<arg>}` (an argument of the call being decided) and `{seen.<arg>}` (an argument of the
@@ -54,7 +62,11 @@ Scalar: TypeAlias = str | int | float | bool
 FieldSource: TypeAlias = Literal["arg", "result"]
 MAX_PATTERN_CHARS = 512
 MAX_NUMBER_DIGITS = 30
-SUPPORTED_RULE_VERSION = 1
+SUPPORTED_RULE_VERSIONS = ("1", "2")
+WINDOW_RULE_VERSION = 2
+MAX_WINDOW_SECONDS = 366 * 86_400
+_UNIT_SECONDS: dict[str, int] = {"s": 1, "m": 60, "h": 3_600, "d": 86_400}
+_DURATION = re.compile(r"([0-9]+)([smhd])")
 _VERSION_KEYWORD = "version"
 _VERSION_NUMBER = re.compile(r"0|[1-9][0-9]*")
 
@@ -113,12 +125,13 @@ class FieldTest:
 class Seen:
     """True when some earlier event with this tool passes every test.
 
-    `expected` is False for unseen.
+    `expected` is False for unseen. `window`, when set, is the look-back in seconds (`within`).
     """
 
     tool: str
     tests: tuple[FieldTest, ...]
     expected: bool
+    window: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +142,7 @@ class Count:
     tests: tuple[FieldTest, ...]
     op: Op
     bound: int
+    window: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,6 +156,7 @@ class Sum:
     plus_call: str | None
     op: Op
     bound: int | float
+    window: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,6 +201,7 @@ _FIELD_SOURCES: dict[str, FieldSource] = {"arg": "arg", "result": "result"}
 _CONDITION_WORDS = frozenset({"seen", "unseen", "count", "sum"})
 _TOKEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("string", re.compile(r'"[^"]*"')),
+    ("duration", re.compile(r"[0-9]+[smhd](?![\w.\-])")),
     ("number", re.compile(r"-?[0-9]+(?:\.[0-9]+)?")),
     ("op", re.compile(r"==|!=|<=|>=|<|>|\+")),
     ("word", re.compile(r"[A-Za-z_][\w.\-]*")),
@@ -197,6 +213,7 @@ def parse_rules(text: str, source: str = "<rules>") -> tuple[Rule, ...]:
     rules: list[Rule] = []
     seen_ids: set[str] = set()
     declared = False
+    version = 1
     for line_no, raw in enumerate(text.splitlines(), start=1):
         stripped = raw.strip()
         if not stripped or stripped.startswith("#"):
@@ -208,11 +225,12 @@ def parse_rules(text: str, source: str = "<rules>") -> tuple[Rule, ...]:
                 )
             if declared:
                 raise RuleSyntaxError(source, line_no, "duplicate version declaration")
-            _check_version(stripped, source, line_no)
+            version = _check_version(stripped, source, line_no)
             declared = True
             continue
         tokens = _tokenize(stripped, source, line_no)
-        rule = _LineParser(tokens, source, line_no).parse_rule()
+        windows = version >= WINDOW_RULE_VERSION
+        rule = _LineParser(tokens, source, line_no, windows=windows).parse_rule()
         if rule.rule_id in seen_ids:
             raise RuleSyntaxError(source, line_no, f"duplicate rule id {rule.rule_id!r}")
         seen_ids.add(rule.rule_id)
@@ -224,8 +242,10 @@ def parse_never(text: str, source: str, line: int) -> tuple[str, tuple[Condition
     """Parse a property's `never:` clause: `<tool> [when condition (and condition)*]`.
 
     Returns the tool name and its conditions, using the same grammar as a rule's `on` clause.
+    A property may use `within`: properties.yaml has its own schema version.
     """
-    return _LineParser(_tokenize(text, source, line), source, line).parse_never()
+    tokens = _tokenize(text, source, line)
+    return _LineParser(tokens, source, line, windows=True).parse_never()
 
 
 def parse_result_fact(text: str, source: str, line: int) -> FieldTest:
@@ -236,8 +256,8 @@ def parse_result_fact(text: str, source: str, line: int) -> FieldTest:
     return _LineParser(_tokenize(text, source, line), source, line).parse_result_fact()
 
 
-def _check_version(stripped: str, source: str, line: int) -> None:
-    """Refuse a malformed version line, or one naming a version other than the supported one.
+def _check_version(stripped: str, source: str, line: int) -> int:
+    """The declared version. Refuses a malformed line, or one naming an unsupported version.
 
     The number must be canonical ASCII digits (no leading zero). It is compared as text and never
     converted to int, so an enormous number is refused with file and line, not a ValueError.
@@ -247,8 +267,9 @@ def _check_version(stripped: str, source: str, line: int) -> None:
         raise RuleSyntaxError(
             source, line, f"expected 'version' followed by a whole number, got {stripped!r}"
         )
-    if parts[1] != str(SUPPORTED_RULE_VERSION):
+    if parts[1] not in SUPPORTED_RULE_VERSIONS:
         raise RuleSyntaxError(source, line, f"unsupported rule file version {parts[1]}")
+    return int(parts[1])
 
 
 def load_rules(path: Path) -> tuple[Rule, ...]:
@@ -287,8 +308,11 @@ def _starts_condition(token: _Token) -> bool:
 class _LineParser:
     """Recursive-descent parser over the tokens of one rule line."""
 
-    def __init__(self, tokens: tuple[_Token, ...], source: str, line: int) -> None:
+    def __init__(
+        self, tokens: tuple[_Token, ...], source: str, line: int, *, windows: bool = False
+    ) -> None:
         self._tokens = tokens
+        self._windows = windows
         self._pos = 0
         self._source = source
         self._line = line
@@ -358,7 +382,8 @@ class _LineParser:
         head = self._take("condition")
         if head.text in ("seen", "unseen"):
             tool = self._take_word("tool name")
-            return Seen(tool=tool, tests=self._where(), expected=head.text == "seen")
+            tests = self._where()
+            return Seen(tool, tests, head.text == "seen", self._within())
         if head.text == "count":
             tool = self._take_word("tool name")
             tests = self._where()
@@ -366,7 +391,7 @@ class _LineParser:
             bound = self._number("count bound")
             if isinstance(bound, float):
                 self._fail(f"count compares to a whole number, got {bound}")
-            return Count(tool=tool, tests=tests, op=op, bound=bound)
+            return Count(tool, tests, op, bound, self._within())
         if head.text == "sum":
             target = self._take_word("tool.field after 'sum'")
             tool, dot, field = target.partition(".")
@@ -379,7 +404,7 @@ class _LineParser:
                 plus_call = self._call_name(self._take("call.<name> after '+'"))
             op = self._operator(_COMPARISON_OPS)
             bound = self._number("sum bound")
-            return Sum(tool=tool, field=field, tests=tests, plus_call=plus_call, op=op, bound=bound)
+            return Sum(tool, field, tests, plus_call, op, bound, self._within())
         if head.kind == "word" and head.text.startswith("call."):
             name = self._call_name(head)
             op = self._operator(_ALL_OPS)
@@ -387,6 +412,29 @@ class _LineParser:
         return self._fail(
             f"unknown condition {head.text!r}: expected seen, unseen, count, sum or call.<arg>"
         )
+
+    def _within(self) -> int | None:
+        """An optional trailing `within N<unit>`, in seconds. Only a version 2 file may use it."""
+        if self._peek_text() != "within":
+            return None
+        if not self._windows:
+            self._fail("'within' needs version 2: add 'version 2' before the first rule")
+        self._pos += 1
+        token = self._take("window after 'within', such as 1h")
+        match = _DURATION.fullmatch(token.text) if token.kind == "duration" else None
+        if match is None:
+            self._fail(
+                f"expected a window such as 30m, 1h or 7d after 'within', got {token.text!r}"
+            )
+        digits, unit = match.groups()
+        if len(digits) > MAX_NUMBER_DIGITS:
+            self._fail(f"window {_shorten(token.text)} is too large")
+        seconds = int(digits) * _UNIT_SECONDS[unit]
+        if seconds < 1:
+            self._fail(f"window {token.text!r} must be at least 1{unit}")
+        if seconds > MAX_WINDOW_SECONDS:
+            self._fail(f"window {token.text!r} is over the limit of 366d")
+        return seconds
 
     def _where(self) -> tuple[FieldTest, ...]:
         if self._peek_text() != "where":

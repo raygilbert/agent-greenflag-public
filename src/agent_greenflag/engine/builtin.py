@@ -22,6 +22,19 @@ Semantics:
 - `permit` rules are parsed but have no effect in v1. Only `forbid` rules deny. To loosen a
   rule, edit or remove its forbid.
 
+Time windows (`within N`, version 2 rules):
+- A windowed look-back keeps only the matching earlier events whose time is at most N seconds
+  before `now`, inclusive: `now - ts <= N`. Times are whole seconds (timestamps.epoch_seconds).
+- When `now` is missing or unreadable, or any matching earlier event has a missing, unreadable
+  or future timestamp, the window cannot be known, so the condition is INDETERMINATE and the
+  forbid fires. The denial reason then says the time window could not be checked, and why.
+- A condition without `within` ignores time entirely, as in version 1.
+
+Nested arguments: a name with dots, such as `arg.details.kind` or `call.details.kind`, first
+looks for that exact key and then walks nested mappings (`details`, then `kind`). When both
+exist and differ, the value is ambiguous and every comparison on it is INDETERMINATE. The same
+lookup serves `result.<name>`, `call.<name>` and the `{call.<name>}` placeholders.
+
 Denial reasons:
 - A rule with a `say` template gives "Denied by <rule-id>: <filled template>". Placeholders are
   `{call.<arg>}` and `{seen.<arg>}` (see rules.py). A value that is missing, not a string,
@@ -58,15 +71,52 @@ from agent_greenflag.rules import (
     Seen,
     Sum,
 )
+from agent_greenflag.timestamps import epoch_seconds
 
 _EQUALITY_OPS: frozenset[Op] = frozenset({Op.EQ, Op.NE})
 MAX_VALUE_CHARS = 120
-_PLACEHOLDER = re.compile(r"\{(call|seen)\.([\w\-]+)\}")
+_PLACEHOLDER = re.compile(r"\{(call|seen)\.([\w.\-]+)\}")
 # Unicode categories that can hide or reshape text: controls, format (bidi, zero-width, soft
 # hyphen, tags), line and paragraph separators, and private use.
 _UNSAFE_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp", "Co", "Cs"})
 # Variation selectors and the variation selector supplement are category Mn, so list them.
 _UNSAFE_CODEPOINTS = ((0xFE00, 0xFE0F), (0xE0000, 0xE007F), (0xE0100, 0xE01EF))
+
+
+class _Ambiguous:
+    """A dotted name that reads one value as a flat key and another through nested mappings."""
+
+    def __repr__(self) -> str:
+        return "<ambiguous>"
+
+
+AMBIGUOUS = _Ambiguous()
+_ABSENT = object()
+
+
+def lookup(values: Mapping[str, object], name: str) -> object:
+    """The value of `name` in values, walking nested mappings for a dotted name.
+
+    An exact key wins when no nested path exists, and the nested path wins when no exact key
+    exists. When both exist and differ, the result is AMBIGUOUS, which no comparison accepts.
+    A name that is not found gives None, like a missing argument.
+    """
+    direct = values.get(name, _ABSENT) if name in values else _ABSENT
+    if "." not in name:
+        return None if direct is _ABSENT else direct
+    nested: object = values
+    for part in name.split("."):
+        if not isinstance(nested, Mapping) or part not in nested:
+            nested = _ABSENT
+            break
+        nested = nested[part]
+    if direct is _ABSENT:
+        return None if nested is _ABSENT else nested
+    if nested is _ABSENT or nested is direct:
+        return direct
+    if type(nested) is type(direct) and nested == direct:
+        return direct
+    return AMBIGUOUS
 
 
 class _Truth(Enum):
@@ -87,37 +137,98 @@ class BuiltinEngine:
             rule for rule in rules if rule.effect is Effect.FORBID
         )
 
-    def evaluate(self, history: Sequence[Event], call: Call) -> Verdict:
+    def evaluate(self, history: Sequence[Event], call: Call, *, now: str | None = None) -> Verdict:
         executed = tuple(event for event in history if event.verdict.allowed)
+        clock = _Clock(now)
         fired = tuple(
             rule
             for rule in self._forbids
-            if rule.tool == call.tool and _fires(rule.conditions, executed, call)
+            if rule.tool == call.tool and _fires(rule.conditions, executed, call, clock)
         )
         if fired:
             rule_ids = tuple(rule.rule_id for rule in fired)
-            reason = _deny_reason(fired, executed, call)
+            reason = _deny_reason(fired, executed, call, clock)
             return Verdict(allowed=False, rule_ids=rule_ids, reason=reason)
         return Verdict(allowed=True, rule_ids=(), reason="allowed: no forbid rule fired")
 
 
-def _deny_reason(fired: Sequence[Rule], executed: Sequence[Event], call: Call) -> str:
+class _Clock:
+    """`now` as given and as whole seconds (None when missing or unreadable)."""
+
+    def __init__(self, now: str | None) -> None:
+        self.given = now
+        self.seconds = None if now is None else epoch_seconds(now)
+
+    def problem(self) -> str | None:
+        if self.given is None:
+            return "the clock could not be read"
+        if self.seconds is None:
+            return "this call has no usable timestamp"
+        return None
+
+
+_EVENT_TIME_PROBLEM = "an earlier event has a missing, unreadable or future timestamp"
+
+
+def _in_window(window: int | None, events: list[Event], clock: _Clock) -> list[Event] | None:
+    """The events inside the window, or None when the window cannot be known."""
+    if window is None:
+        return events
+    now = clock.seconds
+    if now is None:
+        return None
+    kept: list[Event] = []
+    for event in events:
+        then = epoch_seconds(event.ts)
+        if then is None or then > now:
+            return None
+        if now - then <= window:
+            kept.append(event)
+    return kept
+
+
+def _window_problem(rule: Rule, executed: Sequence[Event], call: Call, clock: _Clock) -> str | None:
+    """Why a windowed condition of rule could not be decided, or None when every one could."""
+    for condition in rule.conditions:
+        if isinstance(condition, CallTest) or condition.window is None:
+            continue
+        clock_problem = clock.problem()
+        if clock_problem is not None:
+            return clock_problem
+        matches = _matching(condition.tool, condition.tests, executed, call)
+        if _in_window(condition.window, matches, clock) is None:
+            return _EVENT_TIME_PROBLEM
+    return None
+
+
+def _deny_reason(
+    fired: Sequence[Rule], executed: Sequence[Event], call: Call, clock: _Clock
+) -> str:
     parts = [
-        f"Denied by {rule.rule_id}: {_render(rule.say, call, _witness(rule, executed, call))}"
+        f"Denied by {rule.rule_id}: "
+        f"{_render(rule.say, call, _witness(rule, executed, call, clock))}"
         for rule in fired
         if rule.say is not None
     ]
     plain_ids = [rule.rule_id for rule in fired if rule.say is None]
     if plain_ids:
         parts.append("denied by rule " + ", ".join(plain_ids))
+    problems = {
+        problem
+        for rule in fired
+        if (problem := _window_problem(rule, executed, call, clock)) is not None
+    }
+    if problems:
+        parts.append(f"(time window could not be checked: {'; '.join(sorted(problems))})")
     return " ".join(parts)
 
 
-def _witness(rule: Rule, executed: Sequence[Event], call: Call) -> Event | None:
+def _witness(rule: Rule, executed: Sequence[Event], call: Call, clock: _Clock) -> Event | None:
     """The earliest earlier event that satisfied the rule's first positive `seen` condition."""
     for condition in rule.conditions:
         if isinstance(condition, Seen) and condition.expected:
             matches = _matching(condition.tool, condition.tests, executed, call)
+            matches = _in_window(condition.window, matches, clock) or []
             if matches:
                 return matches[0]
     return None
@@ -129,8 +240,8 @@ def _render(template: str, call: Call, witness: Event | None) -> str:
     def fill(match: re.Match[str]) -> str:
         source, name = match.group(1), match.group(2)
         if source == "call":
-            return display_value(call.args.get(name))
-        return display_value(None if witness is None else witness.call.args.get(name))
+            return display_value(lookup(call.args, name))
+        return display_value(None if witness is None else lookup(witness.call.args, name))
 
     return _PLACEHOLDER.sub(fill, template)
 
@@ -168,32 +279,43 @@ def args_json(args: Mapping[str, object]) -> str:
     return display_value(text)
 
 
-def _fires(conditions: Sequence[Condition], executed: Sequence[Event], call: Call) -> bool:
-    return all(_holds(condition, executed, call) is not _Truth.FALSE for condition in conditions)
+def _fires(
+    conditions: Sequence[Condition], executed: Sequence[Event], call: Call, clock: _Clock
+) -> bool:
+    return all(
+        _holds(condition, executed, call, clock) is not _Truth.FALSE for condition in conditions
+    )
 
 
-def _holds(condition: Condition, executed: Sequence[Event], call: Call) -> _Truth:
+def _holds(condition: Condition, executed: Sequence[Event], call: Call, clock: _Clock) -> _Truth:
+    if isinstance(condition, CallTest):
+        return _compare(
+            lookup(call.args, condition.name), condition.op, _operand(condition.value, call)
+        )
+    matches = _in_window(
+        condition.window, _matching(condition.tool, condition.tests, executed, call), clock
+    )
+    if matches is None:
+        return _Truth.INDETERMINATE
     match condition:
-        case Seen(tool=tool, tests=tests, expected=expected):
-            return _truth(bool(_matching(tool, tests, executed, call)) == expected)
-        case Count(tool=tool, tests=tests, op=op, bound=bound):
-            return _compare(len(_matching(tool, tests, executed, call)), op, bound)
+        case Seen(expected=expected):
+            return _truth(bool(matches) == expected)
+        case Count(op=op, bound=bound):
+            return _compare(len(matches), op, bound)
         case Sum():
-            return _sum_holds(condition, executed, call)
-        case CallTest(name=name, op=op, value=value):
-            return _compare(call.args.get(name), op, _operand(value, call))
+            return _sum_holds(condition, matches, call)
     assert_never(condition)
 
 
-def _sum_holds(condition: Sum, executed: Sequence[Event], call: Call) -> _Truth:
+def _sum_holds(condition: Sum, matches: Sequence[Event], call: Call) -> _Truth:
     total: int | float = 0
-    for event in _matching(condition.tool, condition.tests, executed, call):
+    for event in matches:
         amount = _number(event.call.args.get(condition.field))
         if amount is None:
             return _Truth.INDETERMINATE
         total += amount
     if condition.plus_call is not None:
-        extra = _number(call.args.get(condition.plus_call))
+        extra = _number(lookup(call.args, condition.plus_call))
         if extra is None:
             return _Truth.INDETERMINATE
         total += extra
@@ -219,17 +341,16 @@ def _field_test_holds(test: FieldTest, event: Event, call: Call) -> bool:
 
 def _field_value(field: Field, event: Event) -> object:
     if field.source == "arg":
-        return event.call.args.get(field.name)
+        return lookup(event.call.args, field.name)
     result = event.result
     if isinstance(result, Mapping):
-        value: object = result.get(field.name)
-        return value
+        return lookup(result, field.name)
     return None
 
 
 def _operand(value: Scalar | CallRef, call: Call) -> object:
     if isinstance(value, CallRef):
-        return call.args.get(value.name)
+        return lookup(call.args, value.name)
     return value
 
 

@@ -13,6 +13,11 @@ Fail closed. decide() never raises and never returns an allow it could not audit
 - an engine error is denied with "denied: gate error: <ExceptionType>".
 - a trace write error keeps a deny the engine computed; it turns an allow into a
   "denied: gate error" deny, because an allow that is not traced cannot be audited.
+
+Time: the clock is read once per decision. That one reading is `now` for the engine's time
+windows and the traced event's `ts`, so the trace shows exactly the time the rules saw. A clock
+that raises gives the engine `now=None`, which fails a windowed rule closed, and an allow that
+then cannot be stamped becomes a gate-error deny, as before.
 """
 
 from __future__ import annotations
@@ -88,20 +93,35 @@ class Gate:
             earlier = [_to_event(entry, session_id, index) for index, entry in enumerate(history)]
         except GateInputError as err:
             return self._record(session_id, seq, proposed, _malformed(err))
+        now = self._read_clock()
         try:
-            verdict = self._engine.evaluate(earlier, proposed)
+            verdict = self._engine.evaluate(earlier, proposed, now=now)
         except Exception as err:
             verdict = _gate_error(err)
-        return self._record(session_id, seq, proposed, verdict)
+        return self._record(session_id, seq, proposed, verdict, now)
 
-    def _record(self, session_id: str, seq: int | None, call: Call, verdict: Verdict) -> Verdict:
+    def _read_clock(self) -> str | None:
+        try:
+            return self._clock()
+        except Exception:
+            return None
+
+    def _record(
+        self,
+        session_id: str,
+        seq: int | None,
+        call: Call,
+        verdict: Verdict,
+        now: str | None = None,
+    ) -> Verdict:
         if self._trace_path is None:
             return verdict
         try:
+            ts = self._clock() if now is None else now
             decided = Event(
                 session=session_id,
                 seq=self._next_seq.get(session_id, 0) if seq is None else seq,
-                ts=self._clock(),
+                ts=ts,
                 call=call,
                 result=None,
                 verdict=verdict,

@@ -49,6 +49,16 @@ when seen lock` is NotFound, yet the engine allows send after a lock with v miss
 Strings: characters above U+2FFFF and lone surrogates in literals or patterns are refused (Z3
 would re-encode them as escape text). A model string may contain a lone surrogate: it is returned
 as is, re-evaluates correctly, but may not encode as UTF-8.
+
+Time windows: only when a rule or the property uses `within`, each step gets an integer time in
+whole seconds. The first step is anchored at WINDOW_ANCHOR and times never go backwards, so
+every event is stamped and none is in the future: the engine's INDETERMINATE time cases cannot
+arise. An earlier step j is inside a window of N seconds at step i when t_i - t_j <= N, the
+engine's inclusive rule. A counterexample's events carry those times as UTC text, so the engine
+confirms it at the same instants. Limit: a proof assumes events are stamped in order by one
+clock; a trace with missing, unreadable or out-of-order times is outside the model (the engine
+then fails closed). `evaluate_concrete` takes `now` and refuses a history whose times it cannot
+place when a window needs them.
 """
 
 from __future__ import annotations
@@ -80,12 +90,15 @@ from agent_greenflag.rules import (
     Seen,
     Sum,
 )
+from agent_greenflag.timestamps import epoch_seconds, format_utc
 
 RANDOM_SEED = 0
 _MAX_Z3_CHAR = 0x2FFFF
 CONCRETE_TIMEOUT_MS = 10_000
 REFINE_CAP_S = 2.0
 PLACEHOLDER_TS = "1970-01-01T00:00:00Z"
+WINDOW_ANCHOR = 1_767_225_600  # 2026-01-01T00:00:00Z, the first step's time when windows apply
+WINDOW_HORIZON = 100 * 366 * 86_400  # no step is more than about a century after the anchor
 _ALLOWED = Verdict(allowed=True, rule_ids=(), reason="allowed: no forbid rule fired")
 _NUMERIC = (FieldType.INTEGER, FieldType.NUMBER)
 _READABLE_NAME = re.compile(r"[A-Za-z0-9_]+")
@@ -179,7 +192,12 @@ def find_violation(
 
 
 def evaluate_concrete(
-    rules: Sequence[Rule], tools: ToolModel, history: Sequence[Event], call: Call
+    rules: Sequence[Rule],
+    tools: ToolModel,
+    history: Sequence[Event],
+    call: Call,
+    *,
+    now: str | None = None,
 ) -> Verdict | Unknown:
     """Decide a concrete call with the solver's own encoding, so it can be compared to the engine.
 
@@ -187,11 +205,12 @@ def evaluate_concrete(
     executed (allowed) events count, as in the engine. The verdict has the fired rule ids and
     allowed flag; its reason is not the engine's wording. Anything the encoding cannot
     represent exactly (see the module docstring), an unmodeled tool, an undeclared field, or a
-    value off its declared type gives Unknown naming the culprit, never a guess.
+    value off its declared type gives Unknown naming the culprit, never a guess. When a rule
+    uses `within`, `now` and every executed event's time must be readable and not after `now`.
     """
     executed = tuple(event for event in history if event.verdict.allowed)
     try:
-        fired = _Encoding.concrete(rules, tools, executed, call).fired_rule_ids()
+        fired = _Encoding.concrete(rules, tools, executed, call, now).fired_rule_ids()
     except _Unsupported as err:
         return Unknown(str(err))
     if fired:
@@ -208,7 +227,7 @@ def _search(
     session: str,
 ) -> Found | Unknown | None:
     """Solve for exactly `steps` calls. None means no violation of that length."""
-    encoding = _Encoding.symbolic(rules, tools, steps)
+    encoding = _Encoding.symbolic(rules, tools, steps, windowed=_uses_windows(rules, prop))
     solver = z3.Solver()
     solver.set("random_seed", RANDOM_SEED)
     solver.add(*encoding.constraints(prop))
@@ -233,6 +252,13 @@ def _search(
             model = refined
             break
     return Found(encoding.events(model, session))
+
+
+def _uses_windows(rules: Sequence[Rule], prop: Property | None) -> bool:
+    conditions = [c for rule in rules if rule.effect is Effect.FORBID for c in rule.conditions]
+    if prop is not None:
+        conditions.extend(prop.conditions)
+    return any(not isinstance(c, CallTest) and c.window is not None for c in conditions)
 
 
 def _refine(solver: z3.Solver, extra: Sequence[z3.BoolRef], deadline: float) -> z3.ModelRef | None:
@@ -324,11 +350,53 @@ def _constants(
     types: Mapping[str, FieldType], values: Mapping[str, object], where: str
 ) -> dict[str, _Val]:
     """Concrete `values` as constants of the declared `types`. A missing field stays absent,
-    like the engine's None. A value the model cannot type exactly is refused."""
-    extra = sorted(set(values) - set(types))
-    if extra:
-        raise _Unsupported(f"{where}: field {extra[0]!r} is not declared in the tool model")
-    return {name: _constant(types[name], v, f"{where} {name}") for name, v in values.items()}
+    like the engine's None. A value the model cannot type exactly is refused.
+
+    A declared dotted name such as `details.kind` is read the way the engine reads it: from a
+    flat key of that name or by walking nested mappings. Two different values for one name are
+    ambiguous to the engine, so they are refused here.
+    """
+    found: dict[str, object] = {}
+    for name, value in _leaves(types, values, "", where):
+        if name in found and not _same(found[name], value):
+            raise _Unsupported(f"{where}: field {name!r} has two different values")
+        found[name] = value
+    return {name: _constant(types[name], v, f"{where} {name}") for name, v in found.items()}
+
+
+def _leaves(
+    types: Mapping[str, FieldType], values: Mapping[str, object], prefix: str, where: str
+) -> list[tuple[str, object]]:
+    """Each declared field found in values, with its value, walking into nested mappings."""
+    found: list[tuple[str, object]] = []
+    for key, value in values.items():
+        name = prefix + key
+        if name in types:
+            found.append((name, value))
+        elif isinstance(value, Mapping) and any(t.startswith(name + ".") for t in types):
+            found.extend(_leaves(types, value, name + ".", where))
+        else:
+            raise _Unsupported(f"{where}: field {name!r} is not declared in the tool model")
+    return found
+
+
+def _same(left: object, right: object) -> bool:
+    return type(left) is type(right) and left == right
+
+
+def _nested(flat: Mapping[str, object]) -> dict[str, object]:
+    """Dotted names back into nested mappings, the shape a real call would have."""
+    found: dict[str, object] = {}
+    for name, value in flat.items():
+        *path, leaf = name.split(".")
+        here = found
+        for part in path:
+            child = here.setdefault(part, {})
+            if not isinstance(child, dict):
+                raise _Unsupported(f"field {name!r} clashes with field {part!r}")
+            here = child
+        here[leaf] = value
+    return found
 
 
 def _constant(kind: FieldType, value: object, where: str) -> _Val:
@@ -448,16 +516,23 @@ class _Encoding:
         steps: int,
         selector: Sequence[z3.ArithRef],
         tool_vars: Mapping[tuple[int, str], _ToolVars],
+        times: Sequence[z3.ArithRef] | None = None,
     ) -> None:
         self._forbids = tuple(rule for rule in rules if rule.effect is Effect.FORBID)
         self._tools = tools
         self._steps = steps
         self._selector = selector
         self._vars = tool_vars
+        self._times = times
 
     @classmethod
-    def symbolic(cls, rules: Sequence[Rule], tools: ToolModel, steps: int) -> _Encoding:
-        """Unconstrained tool choices and typed arguments for each of `steps` calls."""
+    def symbolic(
+        cls, rules: Sequence[Rule], tools: ToolModel, steps: int, *, windowed: bool = False
+    ) -> _Encoding:
+        """Unconstrained tool choices and typed arguments for each of `steps` calls.
+
+        `windowed` adds an integer time per step, for rules or a property that use `within`.
+        """
         selector = [z3.Int(f"tool_{i}") for i in range(steps)]
         tool_vars: dict[tuple[int, str], _ToolVars] = {}
         for i in range(steps):
@@ -466,11 +541,17 @@ class _Encoding:
                     {a: _make_var(f"s{i}_{spec.name}_arg_{a}", k) for a, k in spec.args.items()},
                     {r: _make_var(f"s{i}_{spec.name}_res_{r}", k) for r, k in spec.result.items()},
                 )
-        return cls(rules, tools, steps, selector, tool_vars)
+        times = [z3.Int(f"time_{i}") for i in range(steps)] if windowed else None
+        return cls(rules, tools, steps, selector, tool_vars, times)
 
     @classmethod
     def concrete(
-        cls, rules: Sequence[Rule], tools: ToolModel, executed: Sequence[Event], call: Call
+        cls,
+        rules: Sequence[Rule],
+        tools: ToolModel,
+        executed: Sequence[Event],
+        call: Call,
+        now: str | None = None,
     ) -> _Encoding:
         """Known constants for `executed` events followed by the call being decided."""
         steps = [*(e.call.tool for e in executed), call.tool]
@@ -490,7 +571,8 @@ class _Encoding:
                 _constants(spec.args, args, f"{tool} argument"),
                 _constants(spec.result, result, f"{tool} result"),
             )
-        return cls(rules, tools, len(steps), selector, tool_vars)
+        times = _concrete_times(executed, now) if _uses_windows(rules, None) else None
+        return cls(rules, tools, len(steps), selector, tool_vars, times)
 
     def fired_rule_ids(self) -> tuple[str, ...]:
         """Ids of the forbids that fire for the last call, in rule order."""
@@ -504,6 +586,7 @@ class _Encoding:
     def constraints(self, prop: Property) -> list[z3.BoolRef]:
         known = len(self._tools.tools)
         found: list[z3.BoolRef] = [z3.BoolVal(known > 0)]
+        found.extend(self._time_order())
         for i in range(self._steps):
             found.append(z3.And(self._selector[i] >= 0, self._selector[i] < known))
             found.extend(self._ensured(i))
@@ -511,6 +594,16 @@ class _Encoding:
         last = self._steps - 1
         where = f"property {prop.id}"
         found.append(self._fires(prop.tool, prop.conditions, last, where))
+        return found
+
+    def _time_order(self) -> list[z3.BoolRef]:
+        """The first step at the anchor, and no step earlier than the one before it."""
+        if self._times is None or not self._times:
+            return []
+        found: list[z3.BoolRef] = [_equal(self._times[0], z3.IntVal(WINDOW_ANCHOR))]
+        for before, after in zip(self._times, self._times[1:], strict=False):
+            found.append(after >= before)
+        found.append(self._times[-1] <= WINDOW_ANCHOR + WINDOW_HORIZON)
         return found
 
     def has_fraction(self, model: z3.ModelRef) -> bool:
@@ -551,10 +644,23 @@ class _Encoding:
                 raise _Unsupported("solver returned a non-integer tool choice")
             spec = self._tools.tools[index.as_long()]
             tool_vars = self._vars[(i, spec.name)]
-            call = Call(spec.name, {n: _python(model, v) for n, v in tool_vars.args.items()})
-            result = {n: _python(model, v) for n, v in tool_vars.result.items()}
-            found.append(Event(session, i, PLACEHOLDER_TS, call, result, _ALLOWED))
+            call = Call(
+                spec.name, _nested({n: _python(model, v) for n, v in tool_vars.args.items()})
+            )
+            result = _nested({n: _python(model, v) for n, v in tool_vars.result.items()})
+            found.append(Event(session, i, self._stamp(model, i), call, result, _ALLOWED))
         return tuple(found)
+
+    def _stamp(self, model: z3.ModelRef, step: int) -> str:
+        if self._times is None:
+            return PLACEHOLDER_TS
+        value = model.eval(self._times[step], model_completion=True)
+        if not isinstance(value, z3.IntNumRef):
+            raise _Unsupported("solver returned a non-integer step time")
+        try:
+            return format_utc(value.as_long())
+        except ValueError as err:
+            raise _Unsupported(f"solver returned an unusable step time: {err}") from None
 
     def _chosen(self, step: int, tool: str) -> z3.BoolRef:
         index = next(k for k, spec in enumerate(self._tools.tools) if spec.name == tool)
@@ -595,11 +701,11 @@ class _Encoding:
 
     def _holds(self, condition: Condition, step: int, call: _ToolVars, where: str) -> _Tri:
         match condition:
-            case Seen(tool=tool, tests=tests, expected=expected):
-                hit = _any(self._matching(tool, tests, step, call, where))
+            case Seen(tool=tool, tests=tests, expected=expected, window=window):
+                hit = _any(self._matching(tool, tests, step, call, where, window))
                 return _decided(hit if expected else z3.Not(hit))
-            case Count(tool=tool, tests=tests, op=op, bound=bound):
-                hits = self._matching(tool, tests, step, call, where)
+            case Count(tool=tool, tests=tests, op=op, bound=bound, window=window):
+                hits = self._matching(tool, tests, step, call, where, window)
                 total = sum((z3.If(h, z3.IntVal(1), z3.IntVal(0)) for h in hits), z3.IntVal(0))
                 return _compare(_Val(FieldType.INTEGER, total), op, bound, call, where)
             case Sum():
@@ -616,7 +722,7 @@ class _Encoding:
                 return _indeterminate()
             _refuse_number_sum(plus, where)
             extra = cast(z3.ArithRef, plus.expr)
-        hits = self._matching(condition.tool, condition.tests, step, call, where)
+        hits = self._matching(condition.tool, condition.tests, step, call, where, condition.window)
         earlier = self._tools.lookup(condition.tool)
         total: z3.ArithRef = z3.IntVal(0)
         bad: list[z3.BoolRef] = []
@@ -641,21 +747,49 @@ class _Encoding:
         return self._vars[(step, spec.name)].args.get(field)
 
     def _matching(
-        self, tool: str, tests: Sequence[FieldTest], step: int, call: _ToolVars, where: str
+        self,
+        tool: str,
+        tests: Sequence[FieldTest],
+        step: int,
+        call: _ToolVars,
+        where: str,
+        window: int | None = None,
     ) -> list[z3.BoolRef]:
-        """For each earlier step j: it is an executed `tool` event passing every test."""
+        """For each earlier step j: it is an executed `tool` event passing every test, and
+        inside the window when there is one."""
         spec = self._tools.lookup(tool)
         if spec is None:
             return []
+        if window is not None and self._times is None:
+            raise _Unsupported(f"{where}: a time window needs step times")
         hits: list[z3.BoolRef] = []
         for j in range(step):
             earlier = self._vars[(j, spec.name)]
             parts = [self._chosen(j, spec.name)]
+            if window is not None and self._times is not None:
+                # t_step - t_j <= window, written with the operators the z3 stubs declare.
+                parts.append(self._times[j] + window >= self._times[step])
             parts.extend(
                 _compare(_field(t.field, earlier), t.op, t.value, call, where).true for t in tests
             )
             hits.append(_all(parts))
         return hits
+
+
+def _concrete_times(executed: Sequence[Event], now: str | None) -> list[z3.ArithRef]:
+    """Each executed event's time and then `now`, as constants. Refuses what the engine would
+    treat as unknowable, since the encoding has no INDETERMINATE time."""
+    now_s = None if now is None else epoch_seconds(now)
+    if now_s is None:
+        raise _Unsupported(f"the time of the call being decided is not usable: {now!r}")
+    found: list[z3.ArithRef] = []
+    for event in executed:
+        then = epoch_seconds(event.ts)
+        if then is None or then > now_s:
+            raise _Unsupported(f"event {event.seq} has a missing, unreadable or future time")
+        found.append(z3.IntVal(then))
+    found.append(z3.IntVal(now_s))
+    return found
 
 
 def _refuse_number_sum(value: _Val, where: str) -> None:

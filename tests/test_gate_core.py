@@ -17,17 +17,17 @@ from agent_greenflag.traces import read_events
 
 
 class _RaisingEngine:
-    def evaluate(self, history: Sequence[Event], call: Call) -> Verdict:
+    def evaluate(self, history: Sequence[Event], call: Call, *, now: str | None = None) -> Verdict:
         raise RuntimeError("engine broke")
 
 
 class _AllowEngine:
-    def evaluate(self, history: Sequence[Event], call: Call) -> Verdict:
+    def evaluate(self, history: Sequence[Event], call: Call, *, now: str | None = None) -> Verdict:
         return Verdict(allowed=True, rule_ids=(), reason="allowed by stub")
 
 
 class _DenyEngine:
-    def evaluate(self, history: Sequence[Event], call: Call) -> Verdict:
+    def evaluate(self, history: Sequence[Event], call: Call, *, now: str | None = None) -> Verdict:
         return Verdict(allowed=False, rule_ids=("stub-rule",), reason="denied by rule stub-rule")
 
 

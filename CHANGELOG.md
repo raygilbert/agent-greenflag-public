@@ -2,6 +2,16 @@
 
 Each release of agent-greenflag is listed here, newest first. The version in `pyproject.toml` matches the release tag.
 
+## 0.2.0 (2026-12-16)
+
+Three things that let agent-greenflag guard agents other than Claude Code, with limits that work the way people say them.
+
+- **Python library:** `agent_greenflag.gate` is now a stable interface for any agent written in Python. `SessionGate` decides each call and keeps the session's history in the same trace files as the hook, and `record_result` stores what the tool returned. `Gate` takes the history from the caller instead. `load_rules` and `rules_from_text` load the rules. The names in `agent_greenflag.gate.__all__` keep their meaning across releases from 0.2.0 on. `examples/python_agent.py` shows a scripted agent that is not Claude Code.
+- **Time windows:** a rule file that starts with `version 2` can end a `seen`, `unseen`, `count` or `sum` condition with `within 1h` (or `30s`, `10m`, `7d`, up to `366d`), so "at most three restarts an hour" is now a rule rather than a per-session cap. The gate measures from its clock and records that time, `replay` and `diff` use each call's recorded time, and `check` proves windowed rules and shows counterexample times in UTC. A missing, unreadable or future time makes a windowed rule deny, and the reason says which. Version 1 files are unchanged.
+- **Nested arguments:** `call.details.kind`, `arg.details.kind` and `result.x.y` read values nested inside an argument or result, and `tools.yaml` can declare `details.kind: string` so `check` can prove rules over them. A flat key and a nested value that disagree make the rule fail closed.
+- **Engine interface:** `RuleEngine.evaluate` now takes a keyword `now`. An engine written outside agent-greenflag must accept it.
+- **Project site:** the site now has a "View on GitHub" button that links to the repository.
+
 ## 0.1.2 (2026-12-16)
 
 Fixes found by running agent-greenflag on a real Claude Code history of 186 sessions, where only 37 imported before these changes and 185 after (the last is an empty file).

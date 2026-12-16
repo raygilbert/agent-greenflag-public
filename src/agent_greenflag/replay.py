@@ -136,18 +136,19 @@ class ReplayReport:
 
 
 def replay_session(session: str, events: Sequence[Event], engine: RuleEngine) -> SessionReplay:
-    """Re-decide one session's events in order. The result depends only on calls and results.
+    """Re-decide one session's events in order. The result depends only on calls, results and
+    event times (times matter only to `within` rules).
 
-    Each event is decided with the replayed verdicts of the events before it. The recorded
-    verdict is read only to fill recorded_allowed on the first blocked event, and recorded_clean
-    and imported for the whole session. None of these feeds a decision.
+    Each event is decided at its own `ts`, with the replayed verdicts of the events before it.
+    The recorded verdict is read only to fill recorded_allowed on the first blocked event, and
+    recorded_clean and imported for the whole session. None of these feeds a decision.
     """
     replayed: list[Event] = []
     blocked_count = 0
     first_block: BlockedEvent | None = None
     for position, event in enumerate(events, start=1):
         try:
-            verdict = engine.evaluate(replayed, event.call)
+            verdict = engine.evaluate(replayed, event.call, now=event.ts)
         except Exception as err:
             raise ReplayError(
                 f"cannot replay session {display_value(session)} at seq {event.seq}: "

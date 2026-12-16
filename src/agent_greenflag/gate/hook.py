@@ -38,6 +38,7 @@ from pathlib import Path
 from agent_greenflag.gate.core import Gate
 from agent_greenflag.gate.session import (
     SessionError,
+    awaiting_result,
     check_session_id,
     ensure_folder,
     load_engine,
@@ -46,7 +47,7 @@ from agent_greenflag.gate.session import (
     session_lock,
     trace_path,
 )
-from agent_greenflag.model import Call, Event, Verdict
+from agent_greenflag.model import Call, Verdict
 from agent_greenflag.tool_mapping import CLAUDE_CODE_TOOLS, CallShapeError, call_for_tool
 from agent_greenflag.workspace import DEFAULT_RULES, DEFAULT_TRACES
 
@@ -159,7 +160,7 @@ def _record_result(text: str, traces: Path) -> None:
     path = trace_path(traces, session)
     with session_lock(traces, session):
         history = read_history(path)
-        index = _awaiting_result(history, call)
+        index = awaiting_result(history, call)
         updated = list(history)
         updated[index] = dataclasses.replace(history[index], result=record["tool_response"])
         rewrite_trace(path, updated)
@@ -193,15 +194,3 @@ def _call_of(record: Mapping[str, object]) -> Call:
         return call_for_tool(tool_name, tool_input, _CLAUDE_CODE_TOOLS)
     except CallShapeError as err:
         raise HookError(str(err)) from err
-
-
-def _awaiting_result(history: Sequence[Event], call: Call) -> int:
-    for index in range(len(history) - 1, -1, -1):
-        event = history[index]
-        if event.result is None and event.verdict.allowed and _same_call(event.call, call):
-            return index
-    raise HookError(f"no allowed trace event awaits a result for tool {call.tool!r}")
-
-
-def _same_call(recorded: Call, call: Call) -> bool:
-    return recorded.tool == call.tool and dict(recorded.args) == dict(call.args)

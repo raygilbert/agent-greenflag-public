@@ -1,8 +1,9 @@
 """Counterexample witnesses: confirm one with the built-in engine, save it as a trace, drop stale.
 
 The prover (solver.py) proposes a call sequence; `confirm` replays it through BuiltinEngine so a
-prover bug can never be reported as a finding. Saved traces are plain session files, so
-`greenflag replay` can re-decide them after the rules are fixed.
+prover bug can never be reported as a finding. Each call is decided at its own event time, so
+a counterexample to a windowed rule is confirmed at the times the solver chose. Saved traces
+are plain session files, so `greenflag replay` can re-decide them after the rules are fixed.
 """
 
 from __future__ import annotations
@@ -40,11 +41,11 @@ def confirm(rules: Sequence[Rule], prop: Property, events: Sequence[Event]) -> b
         )
         history: list[Event] = []
         for event in events:
-            if not engine.evaluate(history, event.call).allowed:
+            if not engine.evaluate(history, event.call, now=event.ts).allowed:
                 return False
             history.append(replace(event, verdict=_EXECUTED))
         history.pop()
-        return not watcher.evaluate(history, events[-1].call).allowed
+        return not watcher.evaluate(history, events[-1].call, now=events[-1].ts).allowed
     except Exception:  # fail closed on odd input
         return False
 

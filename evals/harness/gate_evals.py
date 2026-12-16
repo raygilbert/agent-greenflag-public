@@ -131,7 +131,7 @@ def e2_edges(_: Budget) -> EvalResult:
 class _Boom:
     """An engine that always raises, to check the gate fails closed."""
 
-    def evaluate(self, history: Sequence[Event], call: Call) -> Verdict:
+    def evaluate(self, history: Sequence[Event], call: Call, *, now: str | None = None) -> Verdict:
         raise RuntimeError("engine crashed")
 
 

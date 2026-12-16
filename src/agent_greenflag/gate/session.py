@@ -4,8 +4,8 @@ Session identity, the per-session trace store (an exclusive fcntl lock per sessi
 rewrite), and rule loading live here, so every adapter applies the same checks in the same order.
 Each failure is a SessionError whose message is the reason shown to the agent, without a prefix.
 
-Only agent_greenflag.gate.hook and agent_greenflag.gate.mcp_proxy import this module. POSIX only
-(fcntl).
+Only the gate adapters import this module: agent_greenflag.gate.hook, agent_greenflag.gate.mcp_proxy
+and agent_greenflag.gate.library. POSIX only (fcntl).
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from pathlib import Path
 
 from agent_greenflag import workspace
 from agent_greenflag.engine.builtin import BuiltinEngine
-from agent_greenflag.model import Event
+from agent_greenflag.model import Call, Event
 from agent_greenflag.traces import read_events, write_events
 from agent_greenflag.workspace import SESSION_ID_PATTERN, RuleLoadError, load_builtin_engine
 
@@ -111,3 +111,16 @@ def rewrite_trace(path: Path, events: Sequence[Event]) -> None:
     except (OSError, ValueError) as err:
         staging.unlink(missing_ok=True)
         raise SessionError(f"cannot write trace: {err}") from err
+
+
+def awaiting_result(history: Sequence[Event], call: Call) -> int:
+    """The index of the newest allowed event for this exact call that has no result yet."""
+    for index in range(len(history) - 1, -1, -1):
+        event = history[index]
+        if event.result is None and event.verdict.allowed and _same_call(event.call, call):
+            return index
+    raise SessionError(f"no allowed trace event awaits a result for tool {call.tool!r}")
+
+
+def _same_call(recorded: Call, call: Call) -> bool:
+    return recorded.tool == call.tool and dict(recorded.args) == dict(call.args)

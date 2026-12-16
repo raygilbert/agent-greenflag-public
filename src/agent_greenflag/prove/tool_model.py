@@ -4,6 +4,11 @@ Only schema_version 2 is read. Every failure raises ToolModelError with a messag
 `<path>:<line>: <reason>`; no other exception escapes load_tools. The YAML is composed into
 nodes (never constructed into Python objects), so aliases cost nothing and every error can name
 the line of the node at fault.
+
+A field name may have dots, such as `details.kind`, to model a value nested inside an argument
+or result: the engine reads `arg.details.kind` by walking `details` and then `kind`. Each part
+follows the plain field-name rule, and a name may not also be the start of another (`details`
+beside `details.kind`), because one value cannot be both a leaf and a mapping.
 """
 
 from __future__ import annotations
@@ -41,7 +46,8 @@ from agent_greenflag.rules import (
 )
 
 _TOOL_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]{0,63}")
-_FIELD_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
+_FIELD_PART = r"[A-Za-z_][A-Za-z0-9_]{0,63}"
+_FIELD_NAME = re.compile(rf"{_FIELD_PART}(?:\.{_FIELD_PART}){{0,7}}")
 _TOP_KEYS = frozenset({"schema_version", "tools"})
 _TOOL_KEYS = frozenset({"name", "args", "result", "ensures"})
 
@@ -136,6 +142,15 @@ class _Parser(NodeReader):
                 raise self.fail(
                     line_of(key_node), f"duplicate field {field!r} in {key} of {tool!r}"
                 )
+            clash = next(
+                (other for other in fields if _nests(other, field) or _nests(field, other)), None
+            )
+            if clash is not None:
+                raise self.fail(
+                    line_of(key_node),
+                    f"field {field!r} and field {clash!r} in {key} of {tool!r} cannot both be "
+                    "declared: one would be a value and a mapping at once",
+                )
             type_name = self.text(value_node, f"type of {field!r}")
             try:
                 fields[field] = FieldType(type_name)
@@ -192,6 +207,11 @@ class _Parser(NodeReader):
                 f"{_article(value_type)} {value_type} value in {tool!r}; "
                 "the engine would never hold it",
             )
+
+
+def _nests(outer: str, inner: str) -> bool:
+    """True when `inner` is a path inside `outer`, as `details.kind` is inside `details`."""
+    return inner.startswith(outer + ".")
 
 
 def _literal_type(value: Scalar) -> FieldType:

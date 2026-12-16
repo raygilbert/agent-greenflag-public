@@ -1,0 +1,8 @@
+# GitHub Pages settings for the public site. This file exists only in the public copy.
+# The Cayman theme puts a "View on GitHub" button in the page header, linked to this repository.
+title: agent-greenflag
+description: >-
+  Free, local tooling that keeps AI agents inside rules they cannot break, proves the rules
+  hold, and suggests new rules from what the agent actually did.
+theme: jekyll-theme-cayman
+show_downloads: false

@@ -8,12 +8,14 @@ Output on stdout, one block per property, then two closing lines:
     TIMEOUT <id>: not proved, stopped at depth D of M after S s. Raise --timeout or lower --depth.
     ok   <id>: proved to depth N (tools.yaml model, X s)
     FAIL <id>: counterexample in K calls (depth N, tools.yaml model), confirmed by the engine
-      1. <tool> <args as JSON>
+      1. <tool> <args as JSON>   (followed by "at <UTC time>" when the rules use `within`)
       trace: <out>/<id>.jsonl
       replay it: greenflag replay <out>/ --rules <rules>/
     note: a proof assumes every call's arguments are present and match their tools.yaml types; ...
+    note: time windows assume every event is stamped, in order, by one clock; ...
     proved under the tools.yaml model; unmodeled tools are invisible.
-The note and the limits line print whenever at least one property ran. Errors go to stderr.
+The notes and the limits line print whenever at least one property ran; the time-window note only
+when a rule or property uses `within`. Errors go to stderr.
 
 A counterexample is saved only after `witness.confirm` replays it through the built-in engine, so
 a prover bug is never reported as a finding. A property that proves removes its stale trace.
@@ -40,7 +42,13 @@ from agent_greenflag.engine.builtin import args_json, clean_text, display_value
 from agent_greenflag.model import Event
 from agent_greenflag.prove import witness
 from agent_greenflag.prove.properties import PropertiesError, Property, load_properties
-from agent_greenflag.prove.solver import Found, NotFound, Unknown, find_violation
+from agent_greenflag.prove.solver import (
+    PLACEHOLDER_TS,
+    Found,
+    NotFound,
+    Unknown,
+    find_violation,
+)
 from agent_greenflag.prove.tool_model import (
     ReferenceCheckError,
     ToolModel,
@@ -48,7 +56,7 @@ from agent_greenflag.prove.tool_model import (
     check_references,
     load_tools,
 )
-from agent_greenflag.rules import Rule
+from agent_greenflag.rules import CallTest, Condition, Rule
 from agent_greenflag.workspace import (
     DEFAULT_RULES,
     RuleLoadError,
@@ -74,6 +82,10 @@ PROGRESS_AFTER_SECONDS = 1.0
 ASSUMPTION_NOTE = (
     "note: a proof assumes every call's arguments are present and match their tools.yaml types; "
     "the live gate does not enforce that."
+)
+WINDOW_NOTE = (
+    "note: time windows assume every event is stamped, in order, by one clock; "
+    "the live gate denies a windowed call when a time is missing, unreadable or in the future."
 )
 LIMITS_LINE = "proved under the tools.yaml model; unmodeled tools are invisible."
 
@@ -207,8 +219,16 @@ def _check_all(inputs: Inputs, depth: int, timeout_s: float, out: str, rules: st
     for prop in inputs.properties:
         status = max(status, _check_one(inputs, prop, depth, timeout_s, Path(out), rules))
     print(ASSUMPTION_NOTE)
+    conditions = [c for rule in inputs.rules for c in rule.conditions]
+    conditions += [c for prop in inputs.properties for c in prop.conditions]
+    if _uses_windows(conditions):
+        print(WINDOW_NOTE)
     print(LIMITS_LINE)
     return status
+
+
+def _uses_windows(conditions: Sequence[Condition]) -> bool:
+    return any(not isinstance(c, CallTest) and c.window is not None for c in conditions)
 
 
 def _check_one(
@@ -292,7 +312,8 @@ def _report_found(
         "confirmed by the engine"
     )
     for number, event in enumerate(events, start=1):
-        print(f"  {number}. {display_value(event.call.tool)} {args_json(event.call.args)}")
+        when = "" if event.ts == PLACEHOLDER_TS else f" at {display_value(event.ts)}"
+        print(f"  {number}. {display_value(event.call.tool)} {args_json(event.call.args)}{when}")
     print(f"  trace: {clean_text(str(path))}")
     print(f"  replay it: {_replay_command(out, rules)}")
     return FAILED_EXIT

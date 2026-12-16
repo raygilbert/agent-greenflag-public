@@ -130,7 +130,7 @@ def _replay(events: Sequence[Event], engine: RuleEngine) -> list[Verdict]:
     history: list[Event] = []
     verdicts: list[Verdict] = []
     for event in events:
-        verdict = engine.evaluate(history, event.call)
+        verdict = engine.evaluate(history, event.call, now=event.ts)
         verdicts.append(verdict)
         history.append(dataclasses.replace(event, verdict=verdict))
     return verdicts

@@ -67,11 +67,11 @@ class TestReplayWithNoDeclaration:
 
 
 class TestReplayWithAnUnsupportedVersion:
-    """Scenario (sad path): rules/refunds.dw starts with `version 2`."""
+    """Scenario (sad path): rules/refunds.dw starts with `version 3`."""
 
     @pytest.fixture
     def run(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> tuple[int, str]:
-        _refunds(tmp_path, "version 2\n")
+        _refunds(tmp_path, "version 3\n")
         code = _run(["replay", "traces/"], tmp_path)
         return code, capsys.readouterr().err
 
@@ -79,7 +79,7 @@ class TestReplayWithAnUnsupportedVersion:
         assert run[0] == 2
 
     def test_the_message_names_the_version(self, run: tuple[int, str]) -> None:
-        assert "unsupported rule file version 2" in run[1]
+        assert "unsupported rule file version 3" in run[1]
 
     def test_the_message_names_the_file_and_line(self, run: tuple[int, str]) -> None:
         assert "refunds.dw:1" in run[1]
@@ -99,7 +99,7 @@ class TestHookWithAnUnsupportedVersion:
     """Scenario (sad path): the hook must deny when the rules cannot be read."""
 
     def test_the_exit_code_is_two(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        _refunds(tmp_path, "version 2\n")
+        _refunds(tmp_path, "version 3\n")
         payload = {
             "session_id": "s1",
             "tool_name": "Read",
