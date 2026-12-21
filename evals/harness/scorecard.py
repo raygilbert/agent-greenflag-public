@@ -34,9 +34,10 @@ def commit() -> str:
     return "unknown"
 
 
-def environment(tier: str) -> dict[str, str]:
+def environment(tier: str, prover_timeout: float) -> dict[str, str]:
     return {
         "tier": tier,
+        "prover timeout per question (s)": f"{prover_timeout:g}",
         "commit": commit(),
         "when (UTC)": datetime.now(UTC).strftime("%Y-%m-%d %H:%M"),
         "agent-greenflag": version("agent-greenflag"),

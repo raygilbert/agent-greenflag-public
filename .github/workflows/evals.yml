@@ -12,6 +12,10 @@ on:
         type: choice
         options: [fast, deep]
         default: fast
+      prover_timeout:
+        description: Seconds each prover question may take (raise it if E13 fails on timeouts)
+        type: string
+        default: "60"
 
 permissions:
   contents: read
@@ -39,7 +43,10 @@ jobs:
       - name: Run the evals
         env:
           TIER: ${{ inputs.tier }}
-        run: uv run python -m evals --tier "$TIER" --known-bad --out evals/out
+          PROVER_TIMEOUT: ${{ inputs.prover_timeout }}
+        run: >-
+          uv run python -m evals --tier "$TIER" --known-bad --prover-timeout "$PROVER_TIMEOUT"
+          --out evals/out
       - name: Scorecard in the job summary
         if: always()
         run: cat evals/out/scorecard.md >> "$GITHUB_STEP_SUMMARY" || true

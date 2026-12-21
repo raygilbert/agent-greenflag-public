@@ -2,6 +2,8 @@
 
 Free, local tooling that keeps AI agents inside rules they cannot break, proves the rules hold, and suggests new rules from what the agent actually did.
 
+Install it from [PyPI](https://pypi.org/project/agent-greenflag/) with `uv tool install agent-greenflag` for the `greenflag` command, or `pip install agent-greenflag` to use it as a Python library.
+
 **Status:** early release. The gate, replay, the Claude Code importer, `check`, `learn`, `review`, `diff` and `mark` all work today, along with time windows in rules (`within`), nested arguments and a Python library. `diff --tools` is not built yet. The [eval design](docs/EVAL_DESIGN.md) sets out how agent-greenflag is shown to work, and the eval suite in `evals/` runs evals E1 to E15 from it. Each release is described in the [changelog](CHANGELOG.md).
 
 ## Why
@@ -14,23 +16,22 @@ Today most agent rules live in a prompt, and a prompt is a request, not a guaran
 - **Prove:** a prover checks, with the Z3 solver, that no sequence of calls up to a set length can break a business promise such as "every refunded order had its terms accepted," and shows a counterexample when one can.
 - **Learn:** agent-greenflag reads past sessions and proposes new rules, each with its evidence and a proof check. Nothing takes effect until a person approves it.
 
-agent-greenflag is built around four realistic use cases: a store's refund agent, a coding agent that reads secrets, a health insurance claims agent, and an on-call agent for a web service.
+agent-greenflag is built around four realistic use cases: a store's refund agent, a coding agent that reads secrets, a health insurance claims agent, and an on-call agent for a web service. `greenflag init` writes the refund, coding and on-call examples; the claims agent lives in the eval suite.
 
 ## Try it
 
 If you use Claude Code, [GETTING_STARTED.md](GETTING_STARTED.md) is the better first hour: it runs agent-greenflag on your own past sessions, proves a few promises, shows what a new rule would cost you, and then turns on the live gate in one repository. The rest of this section uses the synthetic examples.
 
-Python 3.11 or newer and [uv](https://docs.astral.sh/uv/). agent-greenflag is not published to PyPI yet, so install it from a clone:
+You need Python 3.11 or newer and [uv](https://docs.astral.sh/uv/).
 
 ```
-git clone <this repo> && cd agent-greenflag
-uv tool install .          # puts `greenflag` on your PATH
+uv tool install agent-greenflag
 mkdir /tmp/demo && cd /tmp/demo
 greenflag init refunds
 greenflag replay traces/
 ```
 
-Without `uv tool install`, prefix each command with `uv run --project /path/to/agent-greenflag` (inside the clone, `uv run greenflag ...` is enough). The examples below use that long form with `/path/to/agent-greenflag`; drop the prefix if you installed the tool.
+`uv tool install` puts `greenflag` on your PATH. Write `agent-greenflag==0.3.0` to pin a release, and `uv tool upgrade agent-greenflag` moves to the newest. `pipx install agent-greenflag` works too. To work on agent-greenflag itself, clone the repository and run `uv run greenflag ...` inside it.
 
 `init` writes `rules/refunds.dw`, `properties.yaml`, `tools.yaml` and 50 synthetic sessions in `traces/`, four of which break a rule. `replay` runs them through the rules:
 
@@ -53,14 +54,14 @@ It exits 1 when any session would be blocked, 0 when none would, and 2 when it c
 | `hook`, `serve` | gate a real agent (Claude Code hook, MCP proxy) |
 | `import` | turn a Claude Code transcript into a trace |
 
-Typical path: `init`, `replay`, `check`, then point `hook` at your own agent and `learn` from what it did.
+Typical path: `init`, `replay`, `check`, then point `hook` at your own agent and `learn` from what it did. To write rules of your own, [docs/RULES.md](docs/RULES.md) has the rule language and the formats of every file agent-greenflag reads.
 
 ## Prove a rule set
 
 After `init`, `check` tries to prove every property in `properties.yaml` under `rules/`:
 
 ```
-uv run --project /path/to/agent-greenflag greenflag check
+greenflag check
 ok   refund-only-after-accepted-terms: proved to depth 8 (tools.yaml model, 0.1 s)
 ok   refunds-capped-per-session: proved to depth 8 (tools.yaml model, 0.1 s)
 ok   refund-over-20-needs-terms: proved to depth 8 (tools.yaml model, 0.1 s)
@@ -102,17 +103,17 @@ tools:
     ensures: ["result.order == call.order"]
 ```
 
-`never` uses the rule condition grammar. Every tool, argument and result field that a rule or property names must be declared in `tools.yaml`, or `check` stops with a `file:line` error. Arguments are unconstrained; results are limited only by `ensures`.
+`never` uses the rule condition grammar, described in [docs/RULES.md](docs/RULES.md). Every tool, argument and result field that a rule or property names must be declared in `tools.yaml`, or `check` stops with a `file:line` error. Arguments are unconstrained; results are limited only by `ensures`.
 
 ## Learn rules from past sessions
 
 `init oncall` writes an on-call agent's rules, 50 synthetic sessions and `interventions.jsonl`, which labels the six sessions where a person had to step in. `learn` mines the sessions for two patterns: "tool A always came before tool B" and "this tool is never called more than N times for the same value". Each proposal comes with a plain-English sentence, the `.dw` rule, how many sessions it held in, the first session it would block, and a prover verdict per property.
 
 ```
-uv run --project /path/to/agent-greenflag greenflag init oncall
-uv run --project /path/to/agent-greenflag greenflag learn traces/
-uv run --project /path/to/agent-greenflag greenflag review
-uv run --project /path/to/agent-greenflag greenflag review approve ID --by NAME
+greenflag init oncall
+greenflag learn traces/
+greenflag review
+greenflag review approve ID --by NAME
 ```
 
 Nothing takes effect until a person approves it. `review approve` re-checks the rule against the current rules, properties and traces, logs who approved it and when in `proposals/decisions.jsonl`, and appends the rule to `rules/learned.dw`. Add `--name RULE_ID` to approve to name the rule yourself (1 to 64 letters, digits, `_`, `.` or `-`, starting with a letter or `_`), so a denial reads "Denied by health-first" instead of "Denied by learned-precedes-e2d815d2". A name that matches any existing rule, proposal or earlier decision is refused, ignoring case. `review reject` does not take `--name`. It refuses when the rule files changed since `learn` ran: run `learn` again. `review reject` is final, and `learn` does not propose a rejected rule again. After approval, `replay` and `check` use the learned rules like any other.
@@ -184,11 +185,11 @@ A denial names the rule and says what is missing: `Denied by refund-needs-terms:
 }
 ```
 
-The hook runs bare `greenflag`, so install it with `uv tool install .` first. Exit 0 allows a call, exit 2 denies it and shows the reason to the agent. Any error (bad input, missing or empty rules, an unwritable trace) denies. The PostToolUse entry records each result so later rules can look back at it. Each session's history lives in `traces/<session>.jsonl`, so `replay traces/` also counts sessions your hook recorded. Treat `traces/` as live state.
+The hook runs bare `greenflag`, so install it with `uv tool install agent-greenflag` first. Exit 0 allows a call, exit 2 denies it and shows the reason to the agent. Any error (bad input, missing or empty rules, an unwritable trace) denies. The PostToolUse entry records each result so later rules can look back at it. Each session's history lives in `traces/<session>.jsonl`, so `replay traces/` also counts sessions your hook recorded. Treat `traces/` as live state.
 
 **MCP proxy.** `greenflag serve --rules rules/refunds.dw -- <your MCP server command>` sits between an MCP client and one stdio MCP server and decides every `tools/call`. A denied call is returned to the client as a tool error and never reaches the server. The `--help` example uses `cat` as the server, which only checks the wiring.
 
-**Python library.** Any agent written in Python can ask the gate before each tool call, with no hook or proxy in between. This is the way in for an agent that is not Claude Code, or for a server that cannot sit behind a stdio proxy:
+**Python library.** Any agent written in Python can ask the gate before each tool call, with no hook or proxy in between. This is the way in for an agent that is not Claude Code, or for a server that cannot sit behind a stdio proxy. Add `agent-greenflag` to your project's dependencies, then:
 
 ```python
 from agent_greenflag.gate import SessionGate, load_rules
@@ -201,7 +202,7 @@ else:
     tell_the_model(verdict.reason)
 ```
 
-`SessionGate` keeps each session's history in `traces/<session>.jsonl`, the same files the hook writes, so `replay`, `learn` and `mark` work on them unchanged. An application that already stores its agent's calls can use `Gate` instead and pass the history to each `decide(history, call)`. Both deny on any error rather than raise. The names in `agent_greenflag.gate.__all__` are the stable interface. [examples/python_agent.py](examples/python_agent.py) runs a small scripted agent through two rules.
+`SessionGate` keeps each session's history in `traces/<session>.jsonl`, the same files the hook writes, so `replay`, `learn` and `mark` work on them unchanged. An application that already stores its agent's calls can use `Gate` instead and pass the history to each `decide(history, call)`, then export that history with `write_events` so `replay` and `learn` can read it. `load_rules` takes several paths to layer rule packs, such as a project's rules and one customer's rules on top. Both deny on any error rather than raise. The names in `agent_greenflag.gate.__all__` are the stable interface. [examples/python_agent.py](examples/python_agent.py) runs a small scripted agent through two rules.
 
 **Import a past session.** `greenflag import session.jsonl` turns a Claude Code transcript into `traces/<session>.jsonl`. Then run `replay` to see what the current rules would have blocked.
 
@@ -217,7 +218,7 @@ Read these before you rely on it.
 
 - **Rule file version.** A `.dw` file may start with a `version 1` or `version 2` line (blank lines and `#` comments may come before it). No line means version 1, and only version 2 may use `within`. Any other version, a malformed one such as `version 01`, or a misplaced one is refused with `file:line`, and `hook`, `serve` and `replay` then fail closed (a denial or exit 2).
 - **Imported-session detection is spoofable and advisory.** A session counts as imported when every event carries the importer's reason text. A hand-written trace can copy it to stay out of the clean-sessions count. It still counts as blocked and the exit code does not change.
-- **Rules engine.** The built-in evaluator runs a small `.dw` subset (`forbid <id> on <tool> when ... say "..."`). It is not the Dogwood engine: Dogwood has no usable Python binding yet. `permit` rules parse but have no effect in v1.
+- **Rules engine.** The built-in evaluator runs a small `.dw` subset (`forbid <id> on <tool> when ... say "..."`, see [docs/RULES.md](docs/RULES.md)). It is not the Dogwood engine: Dogwood has no usable Python binding yet. `permit` rules parse but have no effect in v1.
 - **Replay is only as good as `tools.yaml` and the rules.** A rule that does not match how a tool really names its arguments will not fire.
 - **A `seen ... where` filter needs the argument in the shape the rule expects.** A read tool given a non-string path evades `seen where arg.path matches`.
 - **Force-push coverage is by spelling.** It misses the force-push gaps listed below. It also blocks some harmless branches such as `main-fix`.
@@ -253,9 +254,9 @@ uv run pytest
 uv run python -m evals --tier fast --known-bad
 ```
 
-The last line runs the eval suite (about three minutes); `--tier deep` runs the larger nightly-sized version. The suite does not run on its own in CI yet: start it by hand here, or from the Actions tab on GitHub with the `evals` workflow. `evals/README.md` explains what each eval checks.
+The last line runs the eval suite (a few minutes on a fast laptop, and 15 or more on a slow machine); `--tier deep` runs the larger nightly-sized version. The suite does not run on its own in CI yet: start it by hand here, or from the Actions tab on GitHub with the `evals` workflow. `evals/README.md` explains what each eval checks.
 
-Docs: [eval design](docs/EVAL_DESIGN.md), [changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md).
+Docs: [rules and file formats](docs/RULES.md), [eval design](docs/EVAL_DESIGN.md), [changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md), [security](SECURITY.md).
 
 ## Inspiration and attribution
 

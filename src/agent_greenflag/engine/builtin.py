@@ -43,6 +43,9 @@ Denial reasons:
   whitespace runs collapse, and each value is cut to MAX_VALUE_CHARS. Rendering never raises.
 - A rule with no `say` keeps the generic "denied by rule <ids>" wording. Plain rules are grouped
   into one such phrase, and each `say` reason is joined with a space.
+- When a rule fired only because a `call.<name>` test or a `sum` could not be compared, the
+  reason ends with "(could not be checked: ...)" naming the argument, such as "call.comand is
+  missing". A misspelled argument name otherwise reads as an ordinary denial on every call.
 """
 
 from __future__ import annotations
@@ -220,7 +223,52 @@ def _deny_reason(
     }
     if problems:
         parts.append(f"(time window could not be checked: {'; '.join(sorted(problems))})")
+    unreadable = sorted(
+        {
+            problem
+            for rule in fired
+            for condition in rule.conditions
+            if (problem := _data_problem(condition, executed, call, clock)) is not None
+        }
+    )
+    if unreadable:
+        parts.append(f"(could not be checked: {'; '.join(unreadable)})")
     return " ".join(parts)
+
+
+def _data_problem(
+    condition: Condition, executed: Sequence[Event], call: Call, clock: _Clock
+) -> str | None:
+    """Why a call test or a sum was INDETERMINATE for a reason other than time, or None."""
+    if _holds(condition, executed, call, clock) is not _Truth.INDETERMINATE:
+        return None
+    if isinstance(condition, CallTest):
+        names = [condition.name]
+        if isinstance(condition.value, CallRef):
+            names.append(condition.value.name)
+        for name in names:
+            problem = _call_value_problem(name, call)
+            if problem is not None:
+                return problem
+        return f"call.{condition.name} cannot be compared with {condition.op.value}"
+    if not isinstance(condition, Sum):
+        return None
+    matches = _matching(condition.tool, condition.tests, executed, call)
+    if _in_window(condition.window, matches, clock) is None:
+        return None  # already reported as a time window problem
+    extra = condition.plus_call
+    if extra is not None and _number(lookup(call.args, extra)) is None:
+        return f"call.{extra} is missing or not a number"
+    return f"an earlier {condition.tool}.{condition.field} is missing or not a number"
+
+
+def _call_value_problem(name: str, call: Call) -> str | None:
+    value = lookup(call.args, name)
+    if value is None:
+        return f"call.{name} is missing"
+    if value is AMBIGUOUS:
+        return f"call.{name} is ambiguous"
+    return None
 
 
 def _witness(rule: Rule, executed: Sequence[Event], call: Call, clock: _Clock) -> Event | None:

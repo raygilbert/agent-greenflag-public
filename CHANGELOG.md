@@ -2,6 +2,18 @@
 
 Each release of agent-greenflag is listed here, newest first. The version in `pyproject.toml` matches the release tag.
 
+## 0.3.0 (2026-12-21)
+
+agent-greenflag is now on PyPI, with a reference for writing your own rules and a few library additions found while integrating it with another agent.
+
+- **Install from PyPI:** `uv tool install agent-greenflag` for the command, or `pip install agent-greenflag` for the library. The README and the getting started guide now install that way. PyPI also has a 0.2.0 upload, made by mistake from the code that became this release; use 0.3.0 or later.
+- **Rule language reference:** [docs/RULES.md](docs/RULES.md) describes the `.dw` grammar, what each condition means, denial reasons, the Claude Code tool names, and the formats of trace and interventions files.
+- **Clearer denials when a rule cannot read a value:** a rule that fires only because a value is missing, ambiguous or of the wrong type still denies, and now says which value, such as `(could not be checked: call.comand is missing)`. A misspelled argument name no longer reads as an ordinary denial.
+- **Library:** `load_rules` takes several paths, to layer one rule pack on another, and refuses a rule id repeated across them. `read_events`, `write_events` and `TraceFormatError` join the stable interface, so an application that keeps its own history can export it for `replay` and `learn`.
+- **`greenflag --version`** prints the installed version.
+- **Evals:** `python -m evals --prover-timeout SECONDS` gives the prover more time on a slow machine, where E13 could otherwise fail on timeouts. The scorecard records the timeout used.
+- **Security policy:** [SECURITY.md](SECURITY.md) says how to report a way around a rule privately.
+
 ## 0.2.0 (2026-12-16)
 
 Three things that let agent-greenflag guard agents other than Claude Code, with limits that work the way people say them.

@@ -5,11 +5,13 @@ This folder holds the evals described in [docs/EVAL_DESIGN.md](../docs/EVAL_DESI
 ## Running
 
 ```
-uv run python -m evals --tier fast              # about three minutes
+uv run python -m evals --tier fast              # a few minutes on a fast laptop, 15 or more on a slow machine
 uv run python -m evals --tier fast --known-bad  # also prove the suite catches broken builds
 uv run python -m evals --tier deep              # larger budgets, can take hours
 uv run python -m evals --only E6,E8             # a subset
 ```
+
+Each prover question may take 60 seconds. A slow machine can run out of time on questions a fast one answers, and a question that runs out of time is unknown, never safe, so E13 can fail there while every answer is right. Give it more time with `--prover-timeout 300`. The scorecard records the timeout it ran with, so a pass with a longer timeout is never mistaken for a pass at the default.
 
 For now the suite runs only when started by hand: here, or from the Actions tab on GitHub with the `evals` workflow, which asks for the tier. It does not run on pull requests or nightly yet.
 

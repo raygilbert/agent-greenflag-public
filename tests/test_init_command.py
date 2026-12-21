@@ -179,6 +179,8 @@ class TestInitReadOnlyFolder:
         folder.mkdir()
         folder.chmod(stat.S_IRUSR | stat.S_IXUSR)
         try:
+            if os.access(folder, os.W_OK):
+                pytest.skip("directory permissions are not enforced here")
             assert _run(["init", "refunds"], folder) == 2
         finally:
             folder.chmod(stat.S_IRWXU)
@@ -188,6 +190,8 @@ class TestInitReadOnlyFolder:
         folder.mkdir()
         folder.chmod(stat.S_IRUSR | stat.S_IXUSR)
         try:
+            if os.access(folder, os.W_OK):
+                pytest.skip("directory permissions are not enforced here")
             _run(["init", "refunds"], folder)
             leftovers = list(folder.iterdir())
         finally:

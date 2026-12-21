@@ -31,9 +31,12 @@ STABLE_NAMES = {
     "RuleEngine",
     "RuleLoadError",
     "SessionGate",
+    "TraceFormatError",
     "Verdict",
     "load_rules",
+    "read_events",
     "rules_from_text",
+    "write_events",
 }
 
 TERMS = {"tool": "terms_response", "args": {"order": "A1"}}

@@ -12,6 +12,7 @@ from evals.harness.gate_evals import GATE_EVALS
 from evals.harness.known_bad import BUILDS
 from evals.harness.learner_evals import LEARNER_EVALS
 from evals.harness.prover_evals import (
+    TIMEOUT_S,
     Prover,
     e6_translation,
     e7_falsification,
@@ -92,10 +93,10 @@ RUNNERS: dict[str, Runner] = {
 
 
 def run_evals(
-    ids: Sequence[str], budget: Budget, quiet: bool = False
+    ids: Sequence[str], budget: Budget, quiet: bool = False, prover_timeout: float = TIMEOUT_S
 ) -> tuple[list[EvalResult], dict[str, int]]:
     learner_evals.learn.cache_clear()
-    prover = Prover()
+    prover = Prover(prover_timeout)
     results = []
     for eval_id in ids:
         start = time.perf_counter()
@@ -111,14 +112,16 @@ def run_evals(
     return results, dict(sv_comp_score(prover))
 
 
-def run_known_bad(budget: Budget, only: Sequence[str]) -> list[dict[str, object]]:
+def run_known_bad(
+    budget: Budget, only: Sequence[str], prover_timeout: float = TIMEOUT_S
+) -> list[dict[str, object]]:
     report: list[dict[str, object]] = []
     for build in BUILDS:
         targets = [e for e in build.caught_by if not only or e in only]
         if not targets:
             continue
         with build.patch():
-            results, _ = run_evals(targets, budget, quiet=True)
+            results, _ = run_evals(targets, budget, quiet=True, prover_timeout=prover_timeout)
         failed = [r.id for r in results if r.status == "fail"]
         report.append(
             {
@@ -145,14 +148,24 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="also run the known-bad builds; each must be caught",
     )
     parser.add_argument("--out", default="evals/out", help="folder for scorecard.json and .md")
+    parser.add_argument(
+        "--prover-timeout",
+        type=float,
+        default=TIMEOUT_S,
+        metavar="SECONDS",
+        help=f"time each prover question may take (default {TIMEOUT_S:g}); raise it on a slow"
+        " machine, where E13 otherwise counts timeouts as unknown",
+    )
     parsed = parser.parse_args(argv)
+    if parsed.prover_timeout <= 0:
+        parser.error("--prover-timeout must be more than 0")
     budget = BUDGETS[parsed.tier]
     only = [x.strip().upper() for x in parsed.only.split(",") if x.strip()]
     unknown = [x for x in only if x not in RUNNERS and x not in PENDING]
     if unknown:
         parser.error(f"unknown eval ids: {', '.join(unknown)}")
     ids = [e for e in TIERS[parsed.tier] if not only or e in only]
-    results, score = run_evals(ids, budget)
+    results, score = run_evals(ids, budget, prover_timeout=parsed.prover_timeout)
     for eval_id, (title, claim, why) in PENDING.items():
         if not only or eval_id in only:
             results.append(
@@ -160,8 +173,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     eval_id, title, claim, "reported per benchmark", status="pending", notes=[why]
                 )
             )
-    known_bad = run_known_bad(budget, only) if parsed.known_bad else []
-    env = environment(parsed.tier)
+    known_bad = run_known_bad(budget, only, parsed.prover_timeout) if parsed.known_bad else []
+    env = environment(parsed.tier, parsed.prover_timeout)
     out = Path(parsed.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "scorecard.json").write_text(to_json(env, results, known_bad, score), encoding="utf-8")

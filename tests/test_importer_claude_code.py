@@ -315,6 +315,8 @@ class TestUnusualFiles:
         traces.mkdir()
         traces.chmod(0o555)
         try:
+            if os.access(traces, os.W_OK):
+                pytest.skip("directory permissions are not enforced here")
             with pytest.raises(ImportError_, match="cannot write trace"):
                 write_imported_trace(src, traces)
         finally:

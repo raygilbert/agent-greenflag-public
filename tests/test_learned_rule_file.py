@@ -259,6 +259,8 @@ def test_error_does_not_echo_control_characters(rules: Path) -> None:
 def test_unwritable_folder_leaves_no_temp_file(rules: Path) -> None:
     rules.chmod(0o500)
     try:
+        if os.access(rules, os.W_OK):
+            pytest.skip("directory permissions are not enforced here")
         with pytest.raises(LearnedRuleError, match="cannot write"):
             add_learned_rule(rules, "learned-count-aaaaaaaa", RULE)
     finally:

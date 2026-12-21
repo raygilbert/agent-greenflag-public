@@ -12,6 +12,7 @@ from agent_greenflag.cli_help import (
     COMMAND_HELP,
     FAIL_CLOSED_HELP_COMMANDS,
     HELP_FLAGS,
+    VERSION_FLAGS,
     asks_for_help,
     unknown_command_line,
     usage,
@@ -27,6 +28,7 @@ from agent_greenflag.replay import ReplayError, run_replay
 from agent_greenflag.workspace import DEFAULT_TRACES
 
 ONCALL_SEED = 1
+DISTRIBUTION = "agent-greenflag"
 
 
 def _oncall_starter(seed: int) -> Starter:
@@ -109,12 +111,26 @@ def _incident_labels() -> frozenset[str]:
         raise ReplayError(str(err)) from err
 
 
+def installed_version() -> str:
+    """The installed agent-greenflag version, or "unknown" when run from source without install."""
+    # Lazy: importlib.metadata adds start-up time that every hook call would pay.
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        return version(DISTRIBUTION)
+    except PackageNotFoundError:
+        return "unknown"
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the agent-greenflag CLI and return the process exit code."""
     args = sys.argv[1:] if argv is None else argv
     command = args[0] if args else ""
     if command in HELP_FLAGS:
         _exit_with_help(usage(), 0)
+    if command in VERSION_FLAGS:
+        print(f"greenflag {installed_version()}")
+        return 0
     if command in COMMAND_HELP and asks_for_help(command, args[1:]):
         fail_closed = command in FAIL_CLOSED_HELP_COMMANDS
         _exit_with_help(COMMAND_HELP[command], 2 if fail_closed else 0)

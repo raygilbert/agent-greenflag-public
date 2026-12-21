@@ -45,13 +45,14 @@ class ResultNotRecordedError(Exception):
     """record_result could not attach a result to the session's trace. The message says why."""
 
 
-def load_rules(path: PathLike) -> RuleEngine:
-    """Load the rules in a `.dw` file, or in every `.dw` file of a folder.
+def load_rules(path: PathLike, *more: PathLike) -> RuleEngine:
+    """Load the rules in a `.dw` file, or in every `.dw` file of a folder, and in each of `more`.
 
-    Raises RuleLoadError when a file cannot be read or parsed, no rule is defined, or two rules
-    share an id.
+    Pass several paths to layer rule packs, such as a project's rules and one tenant's rules on
+    top. Every rule from every path applies. Raises RuleLoadError when a file cannot be read or
+    parsed, a path defines no rule, or two rules share an id (ignoring case), even across paths.
     """
-    return load_builtin_engine(Path(path))
+    return load_builtin_engine(Path(path), *(Path(extra) for extra in more))
 
 
 def rules_from_text(text: str, *, source: str = "<rules>") -> RuleEngine:

@@ -237,9 +237,14 @@ def _rule_text_only(text: str) -> str:
     return "\n".join(line for line in lines if line and not line.lstrip().startswith("#"))
 
 
-def load_builtin_engine(rules: Path) -> BuiltinEngine:
-    """Load every rule from a .dw file, or from a folder of them. Empty or duplicate rules fail."""
-    return BuiltinEngine([rule for _, file_rules in load_rule_files(rules) for rule in file_rules])
+def load_builtin_engine(rules: Path, *more: Path) -> BuiltinEngine:
+    """Load every rule from a .dw file, or from a folder of them, and from each of `more`.
+
+    Every path must hold at least one rule. A rule id may appear only once across all of them.
+    """
+    by_file = [entry for path in (rules, *more) for entry in load_rule_files(path)]
+    _require_unique_ids(by_file)
+    return BuiltinEngine([rule for _, file_rules in by_file for rule in file_rules])
 
 
 def _rule_files(rules: Path) -> list[Path]:

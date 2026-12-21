@@ -13,11 +13,11 @@ You need macOS or Linux (the live gate locks files with `fcntl`, so Windows is u
 ## 1. Install
 
 ```
-uv tool install git+https://github.com/raygilbert/agent-greenflag-public
-greenflag --help
+uv tool install agent-greenflag
+greenflag --version
 ```
 
-This puts a `greenflag` command on your PATH. The live gate in step 8 runs that bare command, so it must work from any folder.
+This installs agent-greenflag from PyPI and puts a `greenflag` command on your PATH. The live gate in step 8 runs that bare command, so it must work from any folder.
 
 ## 2. Make a workspace
 

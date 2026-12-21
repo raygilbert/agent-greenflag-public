@@ -47,9 +47,14 @@ def rule_sets(uc: UseCase) -> list[RuleSet]:
 
 
 class Prover:
-    """Asks the prover, once per question, and remembers the answer and its time."""
+    """Asks the prover, once per question, and remembers the answer and its time.
 
-    def __init__(self) -> None:
+    timeout_s is the time each question may take. A slower machine needs more to reach the same
+    answers, and an answer that runs out of time is unknown, never safe.
+    """
+
+    def __init__(self, timeout_s: float = TIMEOUT_S) -> None:
+        self.timeout_s = timeout_s
         self._answers: dict[tuple[str, str, int], tuple[solver.Outcome, float]] = {}
 
     def ask(
@@ -68,7 +73,7 @@ class Prover:
                 rs.usecase.tools,
                 prop,
                 depth=depth,
-                timeout_s=TIMEOUT_S,
+                timeout_s=self.timeout_s,
                 session="eval",
             )
             self._answers[cache_key] = (outcome, time.perf_counter() - start)
@@ -498,7 +503,10 @@ def e13_scaling(budget: Budget, prover: Prover) -> EvalResult:
         share = sum(flags) / len(flags)
         result.metrics[f"unknown share, {name}"] = f"{sum(flags)} of {len(flags)}"
         if share > UNKNOWN_BAR:
-            result.fail(f"{name}: {share:.0%} of depth-{DEPTH} answers unknown, bar 5%")
+            result.fail(
+                f"{name}: {share:.0%} of depth-{DEPTH} answers unknown, bar 5%, with"
+                f" {prover.timeout_s:g} s per question (on a slow machine, try --prover-timeout)"
+            )
     return result
 
 

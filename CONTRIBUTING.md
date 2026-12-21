@@ -19,7 +19,7 @@ uv run pytest
 uv run python -m evals --tier fast --known-bad
 ```
 
-A pull request should pass all five. The eval run takes a few minutes.
+A pull request should pass all five. The eval run takes a few minutes on a fast laptop and longer elsewhere. On a slow machine, E13 can fail because the prover runs out of time: add `--prover-timeout 300` and say in the pull request that you did.
 
 Please follow these rules, which keep the checks meaningful:
 

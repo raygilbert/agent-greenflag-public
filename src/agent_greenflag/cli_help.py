@@ -14,6 +14,7 @@ import difflib
 from collections.abc import Mapping, Sequence
 
 HELP_FLAGS = ("-h", "--help")
+VERSION_FLAGS = ("-V", "--version")
 ARGS_SEPARATOR = "--"
 # Commands whose help exits 2 on stderr, so a mistyped hook command can never allow a call.
 FAIL_CLOSED_HELP_COMMANDS = frozenset({"hook"})
@@ -317,4 +318,5 @@ def usage() -> str:
     lines = [f"usage: greenflag {{{names}}} [args]", "", "Commands:"]
     lines += [f"  {command:<8} {purpose(command)}" for command in COMMAND_HELP]
     lines += ["", "Run `greenflag <command> --help` for a command's options and an example."]
+    lines += ["Run `greenflag --version` for the installed version."]
     return "\n".join(lines)

@@ -14,7 +14,7 @@ The commands you ran, and the smallest rules file and trace that show the proble
 
 **Versions**
 
-- agent-greenflag version (from `pyproject.toml` or the release tag):
+- agent-greenflag version (`greenflag --version`):
 - Python version:
 - Operating system:
 - Agent and its version, if this is about the hook or the MCP proxy:
