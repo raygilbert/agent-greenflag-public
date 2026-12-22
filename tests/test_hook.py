@@ -170,6 +170,17 @@ class TestPostToolUseRecordsResult:
         _post(post, monkeypatch)
         assert json.loads(_trace_lines(project, "s1")[-1])["result"] == "SECRET=1"
 
+    def test_null_response_closes_the_call_for_later_posts(
+        self, project: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        call = _event("s1", "Read", file_path="README.md")
+        assert _pre(call, monkeypatch) == 0
+        assert _post({**call, "tool_response": None}, monkeypatch) == 0
+        path = project / "traces" / "s1.jsonl"
+        before = path.read_bytes()
+        assert _post({**call, "tool_response": "duplicate"}, monkeypatch) == 1
+        assert path.read_bytes() == before
+
     def test_a_post_with_no_awaiting_event_exits_one(
         self, project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -237,12 +248,20 @@ def raced(project: Path) -> _Race:
     return _Race([json.loads(line) for line in lines], pre_codes, post_code)
 
 
+def _decisions(raced: _Race) -> list[dict[str, object]]:
+    return [event for event in raced.events if event["kind"] == "decision"]
+
+
 class TestParallelHooksKeepTheTraceWhole:
     def test_no_event_is_lost(self, raced: _Race) -> None:
-        assert len(raced.events) == 9
+        assert len(_decisions(raced)) == 9
+
+    def test_the_result_is_one_appended_line(self, raced: _Race) -> None:
+        results = [event for event in raced.events if event["kind"] == "result"]
+        assert len(results) == 1
 
     def test_seq_values_are_unique_and_contiguous(self, raced: _Race) -> None:
-        assert [event["seq"] for event in raced.events] == list(range(9))
+        assert [event["seq"] for event in _decisions(raced)] == list(range(9))
 
     def test_every_parallel_pre_hook_exits_zero(self, raced: _Race) -> None:
         assert raced.pre_codes == [0] * 8

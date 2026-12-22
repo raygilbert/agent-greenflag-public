@@ -18,6 +18,7 @@ from agent_greenflag.cli_help import (
     usage,
 )
 from agent_greenflag.diff import run_diff
+from agent_greenflag.engine.validation import ValidatedEngine
 from agent_greenflag.examples import coding, oncall, refunds
 from agent_greenflag.examples.rules import CODING_RULES, ONCALL_RULES, REFUND_RULES
 from agent_greenflag.gate.hook import run_hook
@@ -48,6 +49,7 @@ STARTERS: Mapping[str, Starter] = {
         properties=refunds.PROPERTIES,
         tools=refunds.TOOLS,
         sessions=refunds.sessions,
+        policy_tests=refunds.POLICY_TESTS,
     ),
     "coding": Starter(
         rules=CODING_RULES,
@@ -111,6 +113,19 @@ def _incident_labels() -> frozenset[str]:
         raise ReplayError(str(err)) from err
 
 
+# Options that only `diff --prove` takes. Any of them routes `diff` to the proof mode, so a missing
+# --prove gets a clear message instead of the trace diff's "unrecognized arguments".
+PROOF_OPTIONS = ("--prove", "--tools", "--depth", "--timeout", "--out", "--format")
+
+
+def _wants_prove(args: Sequence[str]) -> bool:
+    """Whether `diff` asks for the proof mode: any proof-only option, with or without `=value`.
+
+    Kept here, not in prove.policydiff, so a plain trace diff never imports the prover.
+    """
+    return any(arg.split("=", 1)[0] in PROOF_OPTIONS for arg in args)
+
+
 def installed_version() -> str:
     """The installed agent-greenflag version, or "unknown" when run from source without install."""
     # Lazy: importlib.metadata adds start-up time that every hook call would pay.
@@ -120,6 +135,12 @@ def installed_version() -> str:
         return version(DISTRIBUTION)
     except PackageNotFoundError:
         return "unknown"
+
+
+def _strict_loader(rules: Path, tools: Path) -> ValidatedEngine:
+    from agent_greenflag.prove.strict import load_strict
+
+    return load_strict(rules, tools)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -135,12 +156,17 @@ def main(argv: list[str] | None = None) -> int:
         fail_closed = command in FAIL_CLOSED_HELP_COMMANDS
         _exit_with_help(COMMAND_HELP[command], 2 if fail_closed else 0)
     if command == "hook":
-        return run_hook(args[1:])
+        return run_hook(args[1:], loader=_strict_loader)
     if command == "serve":
-        return run_serve(args[1:])
+        return run_serve(args[1:], loader=_strict_loader)
     if command == "replay":
         return run_replay(args[1:], _incident_labels)
     if command == "diff":
+        if _wants_prove(args[1:]):
+            # Lazy: the proof mode imports the prover (z3, yaml), which cold start must not load.
+            from agent_greenflag.prove.policydiff import run_prove_diff
+
+            return run_prove_diff(args[1:])
         return run_diff(args[1:])
     if command == "init":
         return run_init(args[1:], STARTERS, Path.cwd())
@@ -151,6 +177,17 @@ def main(argv: list[str] | None = None) -> int:
         from agent_greenflag.prove.check import run_check
 
         return run_check(args[1:])
+    if command == "lint":
+        # Lazy: lint reads tools.yaml (yaml), which cold start must not load. It never loads z3
+        # unless --deep is given.
+        from agent_greenflag.prove.lint import run_lint
+
+        return run_lint(args[1:])
+    if command == "test":
+        # Lazy: policy tests read YAML, which cold start must not load.
+        from agent_greenflag.policy_tests.command import run_test
+
+        return run_test(args[1:])
     if command == "learn":
         # Lazy: learn imports the prover (z3, yaml), which cold start must not load.
         from agent_greenflag.learn.command import run_learn
@@ -161,6 +198,11 @@ def main(argv: list[str] | None = None) -> int:
         from agent_greenflag.learn.review import run_review
 
         return run_review(args[1:])
+    if command == "discover":
+        # Lazy: discover reads YAML and the tool model, which cold start must not load.
+        from agent_greenflag.prove.discover.command import run_discover
+
+        return run_discover(args[1:])
     if command == "mark":
         # Lazy: mark writes through the learn package, which cold start must not load.
         from agent_greenflag.learn.mark import run_mark

@@ -64,6 +64,24 @@ tools:
       - result.order == call.order
 """
 
+POLICY_TESTS = """\
+# Starter policy tests for the refunds example. `greenflag test` runs each scenario through
+# rules/: the history steps first, in order, then the call, which must get the expected decision.
+schema_version: 1
+tests:
+  - name: Refund without terms
+    history: []
+    call: {tool: refund, args: {order: "1042", amount: 50}}
+    expect: {decision: deny, rule: refund-needs-terms}
+  - name: Refund with matching acceptance
+    history:
+      - tool: terms_response
+        args: {order: "1042"}
+        result: {order: "1042", accepted: true}
+    call: {tool: refund, args: {order: "1042", amount: 50}}
+    expect: {decision: allow}
+"""
+
 
 def _terms(order: str, accepted: bool) -> Step:
     return Step("terms_response", {"order": order}, {"order": order, "accepted": accepted})

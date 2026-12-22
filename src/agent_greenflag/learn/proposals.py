@@ -162,6 +162,13 @@ def with_article(word: str) -> str:
     return f"{'an' if word[:1].lower() in 'aeiou' else 'a'} {word}"
 
 
+def precedence_note(pattern: Pattern) -> str:
+    """Explain the learned rule without changing stored sentences or proposal digests."""
+    if pattern.kind == "precedes":
+        return "This checks earlier authorization only. Completion and success are not required."
+    return ""
+
+
 def plain_sentence(pattern: Pattern) -> str:
     """One plain-English sentence for a pattern, built only from its validated names and numbers.
 

@@ -2,9 +2,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from types import MappingProxyType
+
+TERMINAL = frozenset({"succeeded", "failed", "cancelled", "timed_out", "unknown"})
+
+
+def terminal_status(value: object) -> str:
+    if not isinstance(value, str) or value not in TERMINAL:
+        raise ValueError("invalid tool completion status")
+    return value
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,7 +51,14 @@ class Verdict:
 
 @dataclass(frozen=True, slots=True)
 class Event:
-    """One recorded step in a session: the call, what came back, and the verdict."""
+    """One recorded step in a session: the call, what came back, and the verdict.
+
+    result_at says when the result arrived, as a count of the session's decisions: the result
+    was recorded after `result_at` decisions had been made, so the decision at position p (from
+    0) could see it only when result_at <= p. None means the arrival is not known, as in a trace
+    that stores the result on the decision line: the result then counts for every later decision.
+    result_ts is when the result was recorded, or "" when that is not known.
+    """
 
     session: str
     seq: int
@@ -51,7 +66,44 @@ class Event:
     call: Call
     result: object
     verdict: Verdict
+    result_at: int | None = None
+    result_ts: str = ""
+    invocation_id: str | None = None
+    outcome: str = "unknown"
+    identity: str = ""
+    validation: str = "unchecked"
+    input_error: str = ""
+
+    @property
+    def completed(self) -> bool:
+        return (
+            self.result_at is not None
+            or self.result is not None
+            or self.outcome in ("succeeded", "failed", "cancelled", "timed_out")
+        )
 
     def __hash__(self) -> int:
         # result may hold unhashable values (dicts, lists), so it is left out of the hash.
         return hash((self.session, self.seq, self.ts, self.call, self.verdict))
+
+
+def history_at(events: Sequence[Event], position: int) -> list[Event]:
+    """The events before position, as the decision at position saw them.
+
+    A result that arrived later (result_at > position) is hidden: its event shows result None,
+    as a pending call does. Replay, diff, learn and the live gate all decide from this view, so
+    a delayed result is never credited to a decision made before it arrived.
+    """
+    return [
+        event
+        if event.result_at is None or event.result_at <= position
+        else replace(
+            event,
+            result=None,
+            result_at=None,
+            result_ts="",
+            outcome="pending",
+            validation="unchecked",
+        )
+        for event in events[:position]
+    ]

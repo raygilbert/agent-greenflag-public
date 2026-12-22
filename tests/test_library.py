@@ -168,8 +168,13 @@ class TestSessionGate:
         gate = SessionGate(rules_from_text(REFUND_RULES), tmp_path)
         gate.decide("s1", TERMS)
         gate.record_result("s1", TERMS, {"order": "A1", "accepted": True})
-        line = json.loads((tmp_path / "s1.jsonl").read_text(encoding="utf-8").splitlines()[0])
-        assert line["result"] == {"order": "A1", "accepted": True}
+        lines = (tmp_path / "s1.jsonl").read_text(encoding="utf-8").splitlines()
+        decision, result = (json.loads(line) for line in lines)
+        assert decision["kind"] == "decision"
+        assert decision["result"] is None
+        assert result["kind"] == "result"
+        assert result["seq"] == decision["seq"]
+        assert result["result"] == {"order": "A1", "accepted": True}
 
 
 def test_the_python_agent_example_runs_as_described(tmp_path: Path) -> None:

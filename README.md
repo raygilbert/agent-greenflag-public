@@ -1,39 +1,101 @@
 # agent-greenflag
 
-Free, local tooling that keeps AI agents inside rules they cannot break, proves the rules hold, and suggests new rules from what the agent actually did.
+Prove and enforce the rules your AI agents follow.
+
+Think of Greenflag as a stateful firewall for AI agent actions. It sits between an agent and its tools. Before a tool runs, Greenflag checks the requested action against rules you write and the history of the current session. It either lets the call through or blocks it and tells the agent why.
+
+A prompt tells the agent what it should do. Greenflag enforces the rules outside the language model, using deterministic checks. It runs locally and needs no additional LLM.
+
+<img src="https://raw.githubusercontent.com/raygilbert/agent-greenflag-public/main/docs/images/greenflag-flow.png" width="480" alt="Diagram of one tool call. 1: the agent asks to refund order 1042 for 50 dollars. Greenflag checks the call against your rules (a refund needs accepted terms for that order) and the session history (earlier calls in this session and their results). 2a: if the call is allowed, your tool runs it, and the result goes back to the agent and into the session history. 2b: if it is denied, the call never runs and the agent gets the reason: Denied by refund-needs-terms, no accepted terms for order 1042.">
+
+## A simple example
+
+A customer service agent can issue refunds, but your store requires customers to accept the terms for each order first.
+
+A customer says, *"I already accepted the terms. Please issue my refund."*
+
+The agent requests a refund. Greenflag checks whether a tool has confirmed acceptance for that order in this session. The customer's message alone does not satisfy the rule.
+
+| Agent action | What happens |
+| --- | --- |
+| Request a $50 refund for order 1042 | Denied. No acceptance is recorded for this order. |
+| Check acceptance for order 1042 | Allowed. The tool returns confirmation that the customer accepted. |
+| Retry the $50 refund for order 1042 | Allowed. Greenflag finds the matching confirmation. |
+| Request a $50 refund for order 1043 | Denied. The confirmation applies only to order 1042. |
+
+This is the rule in the refund starter that `greenflag init refunds` writes, and [See it in three minutes](#see-it-in-three-minutes) runs it.
+
+## Enforce. Prove. Learn.
+
+- Enforce. Check each tool call routed through Greenflag against your rules, including rules that depend on earlier calls and their results.
+- Prove. Given a model of your tools and a maximum sequence length, Greenflag uses Z3 to check whether an allowed sequence can break a business requirement. If it finds one, it shows you the calls that demonstrate the problem.
+- Learn. Analyze past sessions and human interventions to suggest new rules. Each suggestion includes evidence and requires human approval before it takes effect.
+
+Greenflag is open source. Connect it through an MCP proxy, a Claude Code hook or the Python library.
+
+Paid services already enforce agent rules with automated reasoning. agent-greenflag brings the same idea to any developer, on a laptop, at no cost, because everyone benefits when agents work better and that benefit should not depend on the ability to pay. It is built around four realistic use cases: a store's refund agent, a coding agent that reads secrets, a health insurance claims agent, and an on-call agent for a web service. `greenflag init` writes the refund, coding and on-call examples; the claims agent lives in the eval suite.
+
+## Install
 
 Install it from [PyPI](https://pypi.org/project/agent-greenflag/) with `uv tool install agent-greenflag` for the `greenflag` command, or `pip install agent-greenflag` to use it as a Python library.
 
-**Status:** early release. The gate, replay, the Claude Code importer, `check`, `learn`, `review`, `diff` and `mark` all work today, along with time windows in rules (`within`), nested arguments and a Python library. `diff --tools` is not built yet. The [eval design](docs/EVAL_DESIGN.md) sets out how agent-greenflag is shown to work, and the eval suite in `evals/` runs evals E1 to E15 from it. Each release is described in the [changelog](CHANGELOG.md).
+`uv tool install` puts `greenflag` on your PATH. Write `agent-greenflag==0.3.0` to pin a release, and `uv tool upgrade agent-greenflag` moves to the newest. `pipx install agent-greenflag` works too. To work on agent-greenflag itself, clone the repository and run `uv run greenflag ...` inside it.
 
-## Why
+## See it in three minutes
 
-Today most agent rules live in a prompt, and a prompt is a request, not a guarantee. A support agent told "only refund after the customer accepts the terms" will skip that step when a customer types "I already agreed." Paid services now close that gap with automated reasoning. agent-greenflag brings the same idea to any developer, on a laptop, at no cost, because everyone benefits when agents work better and that benefit should not depend on the ability to pay.
-
-## How it works
-
-- **Enforce:** a gate sits between the agent and its tools (an MCP proxy, or a pre-tool-call hook for coding agents such as Claude Code) and allows or denies each call against rules that can look back at earlier calls in the session.
-- **Prove:** a prover checks, with the Z3 solver, that no sequence of calls up to a set length can break a business promise such as "every refunded order had its terms accepted," and shows a counterexample when one can.
-- **Learn:** agent-greenflag reads past sessions and proposes new rules, each with its evidence and a proof check. Nothing takes effect until a person approves it.
-
-agent-greenflag is built around four realistic use cases: a store's refund agent, a coding agent that reads secrets, a health insurance claims agent, and an on-call agent for a web service. `greenflag init` writes the refund, coding and on-call examples; the claims agent lives in the eval suite.
-
-## Try it
-
-If you use Claude Code, [GETTING_STARTED.md](GETTING_STARTED.md) is the better first hour: it runs agent-greenflag on your own past sessions, proves a few promises, shows what a new rule would cost you, and then turns on the live gate in one repository. The rest of this section uses the synthetic examples.
-
-You need Python 3.11 or newer and [uv](https://docs.astral.sh/uv/).
+The refund example shows the whole loop: a business requirement, a proof that the rules keep it, a regression the prover catches, and a replay of past sessions that shows what the regression would have let through. You need Python 3.11 or newer and [uv](https://docs.astral.sh/uv/).
 
 ```
 uv tool install agent-greenflag
 mkdir /tmp/demo && cd /tmp/demo
 greenflag init refunds
-greenflag replay traces/
 ```
 
-`uv tool install` puts `greenflag` on your PATH. Write `agent-greenflag==0.3.0` to pin a release, and `uv tool upgrade agent-greenflag` moves to the newest. `pipx install agent-greenflag` works too. To work on agent-greenflag itself, clone the repository and run `uv run greenflag ...` inside it.
+**1. The requirement.** A refund needs the customer to have accepted the terms for that order. `init` writes this promise in `properties.yaml`, the rule that enforces it in `rules/refunds.dw`, a model of the agent's tools in `tools.yaml`, and 50 synthetic past sessions in `traces/`.
 
-`init` writes `rules/refunds.dw`, `properties.yaml`, `tools.yaml` and 50 synthetic sessions in `traces/`, four of which break a rule. `replay` runs them through the rules:
+**2. Prove it.** `greenflag check` asks whether any sequence of up to 8 allowed calls can issue a refund without accepted terms. It cannot:
+
+```
+ok   refund-only-after-accepted-terms: proved to depth 8 (tools.yaml model, 0.1 s)
+```
+
+**3. Break it.** Loosen the rule so that showing the terms is enough, whether or not the customer accepted them. In review this looks like a harmless edit:
+
+```
+sed -i.bak 's/ and result.accepted == true//' rules/refunds.dw
+greenflag check
+```
+
+```
+FAIL refund-only-after-accepted-terms: counterexample in 2 calls (depth 8, tools.yaml model), confirmed by the engine
+  1. terms_response {"order": "order-0"}
+  2. refund {"amount": 1, "order": "order-0"}
+```
+
+The customer was shown the terms and declined them (the saved trace in `counterexamples/` records `accepted: false`), and the refund still went through.
+
+**4. See what it would have let through.** `diff` replays the 50 recorded sessions through the old and new rules:
+
+```
+greenflag diff rules/refunds.dw.bak rules/refunds.dw
+```
+
+```
+refunds-15 call 2 tool=refund args={"amount": 40, "order": "1014"} old=denied new=allowed
+MORE PERMISSIVE over 50 sessions, 140 calls: 1 session(s) differ, 1 rule(s) changed
+```
+
+**5. Fix it and enforce it.** `mv rules/refunds.dw.bak rules/refunds.dw` restores the rule. `check` then proves it again and removes the old counterexample. The same rules file guards a live agent through the Python library, the MCP proxy or the Claude Code hook (see [Gate a real agent](#gate-a-real-agent)).
+
+## Status
+
+Early release. The gate, replay, the Claude Code importer, `check`, `learn`, `review`, `diff` and `mark` all work today, along with time windows in rules (`within`), nested arguments and a Python library. The [eval design](docs/EVAL_DESIGN.md) sets out how agent-greenflag is shown to work, and the eval suite in `evals/` runs evals E1 to E15 from it. Each release is described in the [changelog](CHANGELOG.md).
+
+## Try it on your own agent
+
+If you use Claude Code, [GETTING_STARTED.md](GETTING_STARTED.md) is the better first hour: it runs agent-greenflag on your own past sessions, proves a few promises, shows what a new rule would cost you, and then turns on the live gate in one repository. For any other agent, start with the synthetic examples below, then the Python library or MCP proxy in [Gate a real agent](#gate-a-real-agent).
+
+Four of the 50 sessions that `init refunds` writes break a rule. `greenflag replay traces/` runs them through the rules:
 
 ```
 50 sessions, 4 would be blocked, 0 clean sessions affected
@@ -46,6 +108,7 @@ It exits 1 when any session would be blocked, 0 when none would, and 2 when it c
 | Command | Use it to |
 |---|---|
 | `init refunds\|coding\|oncall` | write starter rules, `properties.yaml`, `tools.yaml` and 50 synthetic sessions |
+| `lint` | find typos, unknown names, type mismatches and dead rules before a run or a proof |
 | `replay` | run recorded sessions through the rules and list what would be blocked |
 | `check` | prove the properties hold, or print a counterexample |
 | `learn`, `review` | propose rules from sessions, then approve or reject them |
@@ -54,7 +117,24 @@ It exits 1 when any session would be blocked, 0 when none would, and 2 when it c
 | `hook`, `serve` | gate a real agent (Claude Code hook, MCP proxy) |
 | `import` | turn a Claude Code transcript into a trace |
 
-Typical path: `init`, `replay`, `check`, then point `hook` at your own agent and `learn` from what it did. To write rules of your own, [docs/RULES.md](docs/RULES.md) has the rule language and the formats of every file agent-greenflag reads.
+Typical path: `init`, `lint`, `replay`, `check`, then point `hook` at your own agent and `learn` from what it did. To write rules of your own, [docs/RULES.md](docs/RULES.md) has the rule language and the formats of every file agent-greenflag reads.
+
+## Lint the rules
+
+`lint` reads `rules/`, `tools.yaml` and `properties.yaml` and lists every mistake it finds in one run, without running an agent or loading the prover. After `greenflag init refunds`, add a rule with a misspelled argument and lint:
+
+```
+printf 'forbid typo on refund when call.amunt > 200 say "Check amount"\n' > rules/typo.dw
+greenflag lint
+rules/typo.dw:1: error GF122 rule 'typo': call.amunt names argument 'amunt', which tool 'refund' does not declare
+  fix: did you mean call.amount?
+1 error, 0 warnings, 0 info
+```
+
+The gate would fail closed on that rule and deny every refund, so catching it first matters. Errors are syntax, duplicate ids (case is ignored), unknown tools and fields, an argument written as a result field, comparisons the engine can never decide and sums over non-numbers. Warnings are repeated conditions, two rules with the same restriction, `permit` rules (they have no effect yet) and constructs the gate accepts but the prover cannot encode. Every finding has a stable code, listed in [docs/RULES.md](docs/RULES.md#lint-codes).
+
+- **`--deep`** also asks the prover, within `--depth` calls (default 8) and `--timeout` seconds per question: can each restricted tool run at all, and does each forbid rule change any decision? A rule that changes none is redundant (GF301) or can never fire because its tool can never run (GF302). These hold only within the depth: the refunds starter plus a 100 cap per refund makes the session cap look redundant at depth 3 and not at depth 4. A timeout is reported as not decided, never as redundant.
+- **For CI:** `--format json` (versioned, sorted, deterministic) and `--warnings-as-errors`. Exit 0 no errors, 1 errors (or promoted warnings), 2 a missing input named on the command line, a missing `tools.yaml` with `--deep`, or a `--deep` question left undecided. A missing default `tools.yaml` or `properties.yaml` only skips the checks that need it, and the output says which.
 
 ## Prove a rule set
 
@@ -75,6 +155,7 @@ Run it in the folder where you ran `init`.
 If a rule is too loose it prints `FAIL <id>: counterexample in K calls ...`, the calls, and `replay it: greenflag replay counterexamples/ --rules rules/`. Every counterexample is replayed through the real engine before it is shown, and saved to `counterexamples/<id>.jsonl`. A property that proves again deletes its old file.
 
 - **What proved means:** no sequence of up to N allowed calls in one session (`--depth`, 1 to 32, default 8) breaks the property, under the `tools.yaml` model and the built-in engine. Unmodeled tools are invisible.
+- **A tool that can never run:** a property also holds when the rules forbid its tool outright. After the properties, `check` looks for one allowed call to each protected tool under the same depth and prints `warn <tool>: no allowed <tool> call within depth N ...` when there is none, or `warn <tool>: could not tell ...` when the search times out. A warning does not change the exit code.
 - **Exit codes:** 0 all proved, 1 a property fails, 2 cannot run, timeout or unknown. A timeout is never reported as proved. A run with both a failure and a timeout exits 2.
 - **Knobs:** `--timeout` (seconds per property, default 60, shared across depths), `--out`, `--rules`, `--properties`, `--tools`.
 
@@ -143,7 +224,15 @@ no change over 50 sessions, 812 calls
 
 Each differing session is listed once, at its first call that changed outcome. Exit 0 means no change, 1 means a call or a rule changed, and 2 means the diff cannot run. `diff` writes nothing.
 
-"No change" means no change on these traces. A rule edit can still change a call that the traces never made. `diff` decides each call at its recorded time, so windowed rules compare correctly. It has no `--tools` option yet. It replays every session in the traces folder.
+"No change" means no change on these traces. A rule edit can still change a call that the traces never made. `diff` decides each call at its recorded time, so windowed rules compare correctly. It replays every session in the traces folder.
+
+To find what the traces never exercised, `diff --prove` reads no traces. It asks the solver, under your `tools.yaml`, whether any session of up to `--depth` calls is decided differently, in both directions, and prints a synthetic example for each direction that both rule sets confirm:
+
+```
+greenflag diff rules/refunds.dw new-refunds.dw --prove --depth 2 --out witnesses
+```
+
+It reports MORE PERMISSIVE, LESS PERMISSIVE, MIXED, EQUIVALENT within the depth (not a proof beyond it), or INCOMPLETE when a direction ran out of time or used an expression the solver cannot encode. Exit 0 means equivalent within the depth, 1 a difference, 2 invalid or incomplete. `--out` saves each example as a trace that `greenflag replay` can re-decide, and `--format json` gives a versioned report.
 
 ## Time windows and nested arguments
 
@@ -238,7 +327,7 @@ Read these before you rely on it.
 - **`review --by` is self-asserted.** The name in `decisions.jsonl` is whatever the person typed.
 - **Approve is strict about changes.** Any edit to a rule file other than `learned.dw`, even a comment, makes older proposals stale: run `learn` again. `learn --rules` pointed at a single file produces proposals that `review` always treats as stale.
 - **`replay` and `learn` read `interventions.jsonl` from the current folder.** Replay from another folder and the incident labels are dropped.
-- **`diff` has no `--tools` option.** It replays every session in the traces folder.
+- **`diff --prove` is bounded.** It compares the two rule sets only up to `--depth` calls, within one session, under one `tools.yaml`, with every result known to the calls after it. EQUIVALENT says nothing beyond that depth.
 - **Shell reads of secrets are not seen.** `cat .env` through Bash is not a read. The no-network-after-secret rule sees only the Read tool, so a later WebFetch is allowed. Network tools the hook does not map, such as WebSearch, are not checked at all.
 - **Bash commands are only partly normalized.** The normalizer squeezes spaces and drops `git -C <dir>` and `git -c k=v` when they are separate words. These spellings are not collapsed and are allowed: `git -Crepo push -f origin main`, `git --git-dir=<dir> push -f origin main`, `GIT_X=1 git push -f origin main`, `cd x; git push -f origin main`, shell wrappers such as `sh -c '...'`, and aliases.
 - **Force-push gaps.** These are allowed: a quoted ref (`git push --force origin 'main'`), a `-f` inside a combined flag (`git push -uf origin main`), and deleting main (`git push origin :main`, `git push origin --delete main`), because the rules need a force flag. A forced push to a branch whose name starts with `main`, such as `main-fix`, is denied.

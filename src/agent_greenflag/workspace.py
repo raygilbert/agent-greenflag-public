@@ -175,8 +175,8 @@ def load_rule_files(rules: Path) -> list[tuple[Path, tuple[Rule, ...]]]:
     """Load a .dw file, or a folder of them, as (file, its rules). Empty or duplicate rules fail."""
     try:
         by_file = [
-            (path, parse_rules(_read_rule_text(path), source=str(path)))
-            for path in _rule_files(rules)
+            (path, parse_rules(read_rule_text(path), source=str(path)))
+            for path in rule_files(rules)
         ]
     except (OSError, ValueError) as err:
         raise RuleLoadError(f"cannot load rules: {err}") from err
@@ -186,7 +186,7 @@ def load_rule_files(rules: Path) -> list[tuple[Path, tuple[Rule, ...]]]:
     return by_file
 
 
-def _read_rule_text(path: Path) -> str:
+def read_rule_text(path: Path) -> str:
     """Read one rule file: not a symlink, a regular file, within MAX_RULE_FILE_BYTES, UTF-8."""
     try:
         return open_regular_file(path, MAX_RULE_FILE_BYTES).decode("utf-8")
@@ -217,14 +217,14 @@ def rules_digest(rules: Path) -> str:
     the other proposals from the same learn run look stale; the re-verify step covers it.
     Raises RuleLoadError when a file cannot be read or the folder holds no other .dw file.
     """
-    files = [path for path in _rule_files(rules) if path.name != LEARNED_RULES_FILE]
+    files = [path for path in rule_files(rules) if path.name != LEARNED_RULES_FILE]
     if not files:
         raise RuleLoadError(f"cannot load rules: no {RULE_FILE_SUFFIX} files in {rules}")
     digest = hashlib.sha256()
     try:
         for path in files:
             name = path.name.encode()
-            text = _rule_text_only(_read_rule_text(path)).encode()
+            text = _rule_text_only(read_rule_text(path)).encode()
             digest.update(len(name).to_bytes(8, "big") + name)
             digest.update(len(text).to_bytes(8, "big") + text)
     except ValueError as err:
@@ -237,17 +237,26 @@ def _rule_text_only(text: str) -> str:
     return "\n".join(line for line in lines if line and not line.lstrip().startswith("#"))
 
 
-def load_builtin_engine(rules: Path, *more: Path) -> BuiltinEngine:
-    """Load every rule from a .dw file, or from a folder of them, and from each of `more`.
+def load_rule_set(rules: Path, *more: Path) -> tuple[Rule, ...]:
+    """Every rule from a .dw file, or from a folder of them, and from each of `more`.
 
     Every path must hold at least one rule. A rule id may appear only once across all of them.
     """
     by_file = [entry for path in (rules, *more) for entry in load_rule_files(path)]
     _require_unique_ids(by_file)
-    return BuiltinEngine([rule for _, file_rules in by_file for rule in file_rules])
+    return tuple(rule for _, file_rules in by_file for rule in file_rules)
 
 
-def _rule_files(rules: Path) -> list[Path]:
+def load_builtin_engine(rules: Path, *more: Path) -> BuiltinEngine:
+    """The built-in engine over load_rule_set(rules, *more)."""
+    return BuiltinEngine(load_rule_set(rules, *more))
+
+
+def rule_files(rules: Path) -> list[Path]:
+    """The .dw files of a rules path, sorted: the file itself, or a folder's *.dw files.
+
+    Raises RuleLoadError when a folder holds none.
+    """
     if not rules.is_dir():
         return [rules]
     files = sorted(rules.glob(f"*{RULE_FILE_SUFFIX}"))
@@ -300,7 +309,7 @@ def add_learned_rule(rules_dir: Path, rule_id: str, rule_text: str) -> Path:
 
 def _add_locked(rules_dir: Path, target: Path, rule_id: str, rule_text: str) -> None:
     try:
-        existing = _read_rule_text(target) if target.exists() else None
+        existing = read_rule_text(target) if target.exists() else None
         held = [] if existing is None else [r.rule_id for r in parse_rules(existing, str(target))]
     except (OSError, ValueError) as err:
         raise LearnedRuleError(_cannot_load(err)) from err
@@ -320,9 +329,9 @@ def _add_locked(rules_dir: Path, target: Path, rule_id: str, rule_text: str) -> 
         raise LearnedRuleError(f"{target.name} would be over {MAX_RULE_FILE_BYTES} bytes")
     try:
         by_file = [(target, parse_rules(content, str(target)))]
-        for path in _rule_files(rules_dir):
+        for path in rule_files(rules_dir):
             if path != target:
-                by_file.append((path, parse_rules(_read_rule_text(path), str(path))))
+                by_file.append((path, parse_rules(read_rule_text(path), str(path))))
         _require_unique_ids(by_file)
     except RuleLoadError as err:
         raise LearnedRuleError(clean_text(str(err))) from err

@@ -41,6 +41,7 @@ from agent_greenflag.learn.proposals import (
     Verdict,
     decision_state,
     plain_sentence,
+    precedence_note,
     read_decisions,
     with_article,
     write_proposal,
@@ -297,6 +298,8 @@ def _block(proposal: Proposal) -> str:
         f"{proposal.replay.newly_blocked} newly blocked, "
         f"{proposal.replay.clean_affected} clean sessions affected",
     ]
+    if note := precedence_note(proposal.pattern):
+        lines.append(f"  {note}")
     lines += [
         f"  would have blocked: {clean_text(found.location)}" for found in proposal.replay.blocked
     ]

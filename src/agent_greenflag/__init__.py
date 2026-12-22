@@ -1,1 +1,1 @@
-"""agent-greenflag: rules AI agents cannot break, proven with Z3."""
+"""agent-greenflag: prove and enforce the rules AI agents follow."""

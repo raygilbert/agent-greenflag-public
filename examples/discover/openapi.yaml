@@ -1,0 +1,51 @@
+openapi: 3.1.0
+info:
+  title: Refunds
+  version: "1"
+paths:
+  /refunds:
+    post:
+      operationId: refund
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RefundRequest"
+      responses:
+        "204":
+          description: Refunded.
+  /orders/{order}/terms:
+    get:
+      operationId: terms_response
+      parameters:
+        - name: order
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Whether the customer accepted the terms.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TermsResponse"
+components:
+  schemas:
+    RefundRequest:
+      type: object
+      properties:
+        order:
+          type: string
+        amount:
+          type: integer
+      required: [order, amount]
+    TermsResponse:
+      type: object
+      properties:
+        order:
+          type: string
+        accepted:
+          type: boolean
+      required: [order, accepted]

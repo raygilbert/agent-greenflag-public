@@ -44,7 +44,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import dataclasses
 import json
 import os
 import secrets
@@ -58,18 +57,21 @@ from pathlib import Path
 from typing import IO, NoReturn
 
 from agent_greenflag.engine import RuleEngine
-from agent_greenflag.gate.core import Gate
+from agent_greenflag.engine.validation import StrictLoader
+from agent_greenflag.gate.core import Gate, _utc_now
 from agent_greenflag.gate.session import (
     SessionError,
     check_session_id,
     ensure_folder,
     load_engine,
     read_history,
-    rewrite_trace,
+    record_result,
     session_lock,
+    strict_engine,
     trace_path,
 )
 from agent_greenflag.model import Call, Verdict
+from agent_greenflag.traces import TraceReader
 from agent_greenflag.workspace import DEFAULT_RULES, DEFAULT_TRACES
 
 MAX_FRAME_BYTES = 1 << 20
@@ -114,9 +116,10 @@ class _ServeOptions:
     traces: Path
     session: str | None
     upstream: tuple[str, ...]
+    strict: Path | None = None
 
 
-def run_serve(argv: Sequence[str]) -> int:
+def run_serve(argv: Sequence[str], *, loader: StrictLoader | None = None) -> int:
     """Run `greenflag serve` with the arguments after `serve`. Returns the process exit code."""
     args = list(argv)
     if "--" not in args:
@@ -129,7 +132,7 @@ def run_serve(argv: Sequence[str]) -> int:
         options = _parse_options(args[:split], upstream)
     except SystemExit as exit_request:  # argparse has already printed its usage error
         return exit_request.code if isinstance(exit_request.code, int) else USAGE_EXIT
-    return _start(options)
+    return _start(options, loader)
 
 
 def _parse_options(options_argv: Sequence[str], upstream: tuple[str, ...]) -> _ServeOptions:
@@ -153,8 +156,10 @@ def _parse_options(options_argv: Sequence[str], upstream: tuple[str, ...]) -> _S
         default=None,
         help="session id, 1 to 64 letters, digits, '_' or '-' (default: a generated id)",
     )
+    parser.add_argument("--strict", type=Path)
     parsed = parser.parse_args(list(options_argv))
     return _ServeOptions(
+        strict=parsed.strict,
         rules=Path(parsed.rules),
         traces=Path(parsed.traces),
         session=parsed.session,
@@ -162,10 +167,14 @@ def _parse_options(options_argv: Sequence[str], upstream: tuple[str, ...]) -> _S
     )
 
 
-def _start(options: _ServeOptions) -> int:
+def _start(options: _ServeOptions, loader: StrictLoader | None = None) -> int:
     try:
         session = _session_of(options.session)
-        engine = load_engine(options.rules)
+        engine: RuleEngine = (
+            strict_engine(options.rules, options.strict, loader)
+            if options.strict
+            else load_engine(options.rules)
+        )
         ensure_folder(options.traces)
     except SessionError as err:
         return _fail(str(err), USAGE_EXIT)
@@ -226,9 +235,12 @@ class McpProxy:
     ) -> None:
         if upstream.stdin is None or upstream.stdout is None:
             raise ValueError("the upstream process needs stdin and stdout pipes")
+        self._engine = engine
         self._gate = Gate(engine, trace_path=trace_path(traces, session), session=session)
         self._traces = traces
         self._session = session
+        # Both the client and upstream threads read through it, always under the session lock.
+        self._reader = TraceReader(trace_path(traces, session))
         self._upstream = upstream
         self._to_upstream: IO[bytes] = upstream.stdin
         self._from_upstream: IO[bytes] = upstream.stdout
@@ -376,7 +388,7 @@ class McpProxy:
         path = trace_path(self._traces, self._session)
         try:
             with session_lock(self._traces, self._session):
-                history = read_history(path)
+                history = read_history(path, self._reader)
                 seq = len(history)
                 verdict = self._gate.decide(history, call, seq=seq)
         except SessionError as err:
@@ -453,22 +465,20 @@ class McpProxy:
             self._send_client(wire)
             return
         try:
-            self._trace_result(pending.seq, _trace_value(message))
+            self._trace_result(pending.seq, _trace_value(message), _outcome(message))
         except SessionError as err:
-            self._reply_failure(pending, f"greenflag serve: result not recorded: {err}")
+            self._reply_failure(pending, f"greenflag serve: {err}")
             return
         self._send_client(wire)
 
-    def _trace_result(self, seq: int, value: object) -> None:
+    def _trace_result(self, seq: int, value: object, outcome: str) -> None:
         path = trace_path(self._traces, self._session)
         with session_lock(self._traces, self._session):
-            history = read_history(path)
-            index = next((i for i, event in enumerate(history) if event.seq == seq), None)
-            if index is None:
+            history = read_history(path, self._reader)
+            event = next((event for event in reversed(history) if event.seq == seq), None)
+            if event is None or event.completed:
                 raise SessionError("no trace event awaits this result")
-            updated = list(history)
-            updated[index] = dataclasses.replace(history[index], result=value)
-            rewrite_trace(path, updated)
+            record_result(path, event, value, _utc_now(), outcome=outcome, engine=self._engine)
 
     def _abort(self, reason: str) -> None:
         with self._inflight_lock:
@@ -608,6 +618,18 @@ def _call_of(message: Mapping[str, object]) -> Call:
     if not isinstance(arguments, dict):
         raise _Malformed(INVALID_PARAMS, "tools/call arguments must be an object")
     return Call(tool=name, args=arguments)
+
+
+def _outcome(message: Mapping[str, object]) -> str:
+    if "error" in message:
+        return "failed"
+    result = message.get("result")
+    if not isinstance(result, dict):
+        return "unknown"
+    error = result.get("isError", False)
+    if not isinstance(error, bool):
+        return "unknown"
+    return "failed" if error else "succeeded"
 
 
 def _trace_value(message: Mapping[str, object]) -> object:

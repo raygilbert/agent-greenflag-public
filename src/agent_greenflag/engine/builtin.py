@@ -347,6 +347,8 @@ def _holds(condition: Condition, executed: Sequence[Event], call: Call, clock: _
         return _Truth.INDETERMINATE
     match condition:
         case Seen(expected=expected):
+            if not expected:
+                matches = [event for event in matches if event.validation != "invalid"]
             return _truth(bool(matches) == expected)
         case Count(op=op, bound=bound):
             return _compare(len(matches), op, bound)
@@ -380,6 +382,14 @@ def _matching(
     ]
 
 
+def fact_holds(test: FieldTest, call: Call, result: object) -> bool:
+    """Use the engine's comparison and lookup semantics for a parsed result fact."""
+    if not isinstance(result, Mapping):
+        return False
+    value = lookup(result, test.field.name)
+    return _compare(value, test.op, _operand(test.value, call)) is _Truth.TRUE
+
+
 def _field_test_holds(test: FieldTest, event: Event, call: Call) -> bool:
     """Where-clause tests are strict: anything other than TRUE filters the event out."""
     return _compare(_field_value(test.field, event), test.op, _operand(test.value, call)) is (
@@ -388,6 +398,10 @@ def _field_test_holds(test: FieldTest, event: Event, call: Call) -> bool:
 
 
 def _field_value(field: Field, event: Event) -> object:
+    if field.source != "arg" and event.validation == "invalid":
+        return None
+    if field.source == "outcome":
+        return event.outcome if field.name == "status" else event.completed
     if field.source == "arg":
         return lookup(event.call.args, field.name)
     result = event.result

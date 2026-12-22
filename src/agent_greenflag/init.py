@@ -30,6 +30,7 @@ from agent_greenflag.workspace import (
 
 PROPERTIES_FILE = Path("properties.yaml")
 TOOLS_FILE = Path("tools.yaml")
+POLICY_TESTS_DIR = Path("policy-tests")
 TRACE_SUFFIX = ".jsonl"
 
 
@@ -38,7 +39,7 @@ MAX_SEED_DIGITS = 9  # int() refuses very long digit strings; no data set needs 
 
 @dataclass(frozen=True)
 class Starter:
-    """Starter files for one example: rules, two data files, trace sessions, optional labels."""
+    """Starter files for one example: rules, two data files, trace sessions, optional extras."""
 
     rules: str
     properties: str
@@ -46,6 +47,8 @@ class Starter:
     sessions: Callable[[], list[list[Event]]]
     # Rows for interventions.jsonl at the folder root. None: the example has no labels.
     interventions: Callable[[], list[dict[str, object]]] | None = None
+    # Text of policy-tests/<example>.yaml for `greenflag test`. None: the example has none.
+    policy_tests: str | None = None
     # Rebuild this starter for another seed. None: the example has one fixed data set.
     with_seed: Callable[[int], Starter] | None = None
 
@@ -113,12 +116,15 @@ def _write_example(name: str, starter: Starter, root: Path) -> int:
     trace_files = [traces_dir / f"{events[0].session}{TRACE_SUFFIX}" for events in sessions]
     labels = None if starter.interventions is None else starter.interventions()
     label_files = [] if labels is None else [Path(INTERVENTIONS_FILE)]
-    new_files = [rules_file, PROPERTIES_FILE, TOOLS_FILE, *trace_files, *label_files]
-    _preflight(root, (rules_dir, traces_dir), new_files)
+    tests_file = None if starter.policy_tests is None else POLICY_TESTS_DIR / f"{name}.yaml"
+    test_files = [] if tests_file is None else [tests_file]
+    folders = (rules_dir, traces_dir, *([] if tests_file is None else [POLICY_TESTS_DIR]))
+    new_files = [rules_file, PROPERTIES_FILE, TOOLS_FILE, *trace_files, *label_files, *test_files]
+    _preflight(root, folders, new_files)
 
     writes = _Writes()
     try:
-        for folder in (rules_dir, traces_dir):
+        for folder in folders:
             _make_folder(root / folder, writes)
         _create_text(root / rules_file, _with_newline(starter.rules), writes)
         _create_text(root / PROPERTIES_FILE, starter.properties, writes)
@@ -128,13 +134,15 @@ def _write_example(name: str, starter: Starter, root: Path) -> int:
             write_events(root / path, events)
         if labels is not None:
             _create_text(root / INTERVENTIONS_FILE, _jsonl(labels), writes)
+        if tests_file is not None and starter.policy_tests is not None:
+            _create_text(root / tests_file, starter.policy_tests, writes)
     except OSError as err:
         writes.rollback()
         raise InitError(f"cannot write the starter files: {err}") from err
     except BaseException:
         writes.rollback()
         raise
-    return _report(name, len(sessions), labelled=labels is not None)
+    return _report(name, len(sessions), labelled=labels is not None, tests=tests_file)
 
 
 def _preflight(root: Path, folders: Sequence[Path], files: Sequence[Path]) -> None:
@@ -178,10 +186,12 @@ def _with_newline(text: str) -> str:
     return text if text.endswith("\n") else text + "\n"
 
 
-def _report(name: str, session_count: int, *, labelled: bool) -> int:
+def _report(name: str, session_count: int, *, labelled: bool, tests: Path | None) -> int:
     print(
         f"initialized {name}: rules/{name}{RULE_FILE_SUFFIX}, {PROPERTIES_FILE}, {TOOLS_FILE}, "
-        f"traces/ ({session_count} sessions)" + (f", {INTERVENTIONS_FILE}" if labelled else "")
+        f"traces/ ({session_count} sessions)"
+        + (f", {INTERVENTIONS_FILE}" if labelled else "")
+        + (f", {tests.as_posix()}" if tests is not None else "")
     )
     if labelled:
         print("Next:")

@@ -22,7 +22,7 @@ DEPTH = "3"
 SOLVER_TIMEOUT = "30"
 NOTE = (
     "note: a proof assumes every call's arguments are present and match their tools.yaml "
-    "types; the live gate does not enforce that."
+    "types; the live gate does not enforce that by default."
 )
 LIMITS = "proved under the tools.yaml model; unmodeled tools are invisible."
 

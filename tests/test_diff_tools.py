@@ -1,4 +1,5 @@
-"""STORY-036: `greenflag diff OLD NEW --tools tools.yaml --depth N` finds a synthetic example.
+"""STORY-036 and issue 32: `greenflag diff OLD NEW --prove --tools tools.yaml --depth N` finds a
+synthetic example.
 
 Entry point: the installed `greenflag` console script.
 """
@@ -15,10 +16,9 @@ import pytest
 from agent_greenflag.console_script import CONSOLE_SCRIPT
 
 SUBPROCESS_TIMEOUT_SECONDS = 120
-WIRE = "T74 wire diff --tools into the CLI"
 OLD_RULE = 'forbid refund-limit on refund when call.amount > 100 say "over the limit"\n'
 LOOSER_RULE = 'forbid refund-limit on refund when call.amount > 200 say "over the limit"\n'
-TOOLS = "schema_version: 2\ntools:\n  refund:\n    args:\n      amount: integer\n"
+TOOLS = "schema_version: 2\ntools:\n  - name: refund\n    args:\n      amount: integer\n"
 
 
 class Run(NamedTuple):
@@ -55,17 +55,16 @@ class TestALoosenedRuleNoTraceExercises:
     @pytest.fixture
     def run(self, tmp_path: Path) -> Run:
         root = _workspace(tmp_path, LOOSER_RULE)
-        return _run(root, "diff", "old/", "new/", "--tools", "tools.yaml", "--depth", "3")
+        return _run(
+            root, "diff", "old/", "new/", "--prove", "--tools", "tools.yaml", "--depth", "3"
+        )
 
-    @pytest.mark.skip(reason=WIRE)
     def test_the_output_shows_a_synthetic_example(self, run: Run) -> None:
         assert "synthetic example" in run.out
 
-    @pytest.mark.skip(reason=WIRE)
     def test_the_exit_code_is_one(self, run: Run) -> None:
         assert run.code == 1
 
-    @pytest.mark.skip(reason=WIRE)
     def test_the_example_is_confirmed_by_both_rule_sets(self, run: Run) -> None:
         assert "confirmed" in run.out
 
@@ -76,21 +75,20 @@ class TestIdenticalRules:
     @pytest.fixture
     def run(self, tmp_path: Path) -> Run:
         root = _workspace(tmp_path, OLD_RULE)
-        return _run(root, "diff", "old/", "new/", "--tools", "tools.yaml", "--depth", "3")
+        return _run(
+            root, "diff", "old/", "new/", "--prove", "--tools", "tools.yaml", "--depth", "3"
+        )
 
-    @pytest.mark.skip(reason=WIRE)
     def test_the_exit_code_is_zero(self, run: Run) -> None:
         assert run.code == 0
 
-    @pytest.mark.skip(reason=WIRE)
     def test_the_output_is_bounded_not_a_proof(self, run: Run) -> None:
         assert "within depth 3" in run.out
 
 
 class TestColdStart:
-    """Scenario: diff without --tools never loads the prover."""
+    """Scenario: diff without --prove never loads the prover."""
 
-    @pytest.mark.skip(reason=WIRE)
     def test_neither_prove_nor_z3_is_imported(self, tmp_path: Path) -> None:
         root = _workspace(tmp_path, LOOSER_RULE)
         probe = (

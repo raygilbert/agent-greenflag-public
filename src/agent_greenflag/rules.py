@@ -53,13 +53,16 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 from typing import Literal, NoReturn, TypeAlias
 
+from agent_greenflag.model import TERMINAL
+
 Scalar: TypeAlias = str | int | float | bool
-FieldSource: TypeAlias = Literal["arg", "result"]
+FieldSource: TypeAlias = Literal["arg", "result", "outcome"]
 MAX_PATTERN_CHARS = 512
 MAX_NUMBER_DIGITS = 30
 SUPPORTED_RULE_VERSIONS = ("1", "2")
@@ -197,7 +200,7 @@ _OPERATORS: dict[str, Op] = {op.value: op for op in Op}
 _COMPARISON_OPS: frozenset[Op] = frozenset({Op.EQ, Op.NE, Op.LT, Op.LE, Op.GT, Op.GE})
 _ALL_OPS: frozenset[Op] = frozenset(Op)
 _PATTERN_OPS: frozenset[Op] = frozenset({Op.MATCHES, Op.NOT_MATCHES})
-_FIELD_SOURCES: dict[str, FieldSource] = {"arg": "arg", "result": "result"}
+_FIELD_SOURCES: dict[str, FieldSource] = {"arg": "arg", "result": "result", "outcome": "outcome"}
 _CONDITION_WORDS = frozenset({"seen", "unseen", "count", "sum"})
 _TOKEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("string", re.compile(r'"[^"]*"')),
@@ -212,6 +215,25 @@ def parse_rules(text: str, source: str = "<rules>") -> tuple[Rule, ...]:
     """Parse every rule in text. Rule ids must be unique within the text."""
     rules: list[Rule] = []
     seen_ids: set[str] = set()
+    for item in scan_rules(text, source):
+        if isinstance(item, RuleSyntaxError):
+            raise item
+        if item.rule_id in seen_ids:
+            raise RuleSyntaxError(source, item.line, f"duplicate rule id {item.rule_id!r}")
+        seen_ids.add(item.rule_id)
+        rules.append(item)
+    return tuple(rules)
+
+
+def scan_rules(text: str, source: str = "<rules>") -> Iterator[Rule | RuleSyntaxError]:
+    """Parse text line by line, yielding each rule or the error of each line that does not parse.
+
+    parse_rules raises the first error this yields, so both read the language the same way. A
+    line that does not parse leaves the lines after it unaffected, except a bad version
+    declaration: every later line's meaning depends on the version, so scanning stops there.
+    Duplicate ids are not checked here; parse_rules and the callers decide how to compare them.
+    """
+    parsed_any = False
     declared = False
     version = 1
     for line_no, raw in enumerate(text.splitlines(), start=1):
@@ -219,23 +241,26 @@ def parse_rules(text: str, source: str = "<rules>") -> tuple[Rule, ...]:
         if not stripped or stripped.startswith("#"):
             continue
         if stripped.split()[0] == _VERSION_KEYWORD:
-            if rules:
-                raise RuleSyntaxError(
-                    source, line_no, "version declaration must come before the first rule"
-                )
-            if declared:
-                raise RuleSyntaxError(source, line_no, "duplicate version declaration")
-            version = _check_version(stripped, source, line_no)
+            try:
+                if parsed_any:
+                    raise RuleSyntaxError(
+                        source, line_no, "version declaration must come before the first rule"
+                    )
+                if declared:
+                    raise RuleSyntaxError(source, line_no, "duplicate version declaration")
+                version = _check_version(stripped, source, line_no)
+            except RuleSyntaxError as err:
+                yield err
+                return
             declared = True
             continue
-        tokens = _tokenize(stripped, source, line_no)
-        windows = version >= WINDOW_RULE_VERSION
-        rule = _LineParser(tokens, source, line_no, windows=windows).parse_rule()
-        if rule.rule_id in seen_ids:
-            raise RuleSyntaxError(source, line_no, f"duplicate rule id {rule.rule_id!r}")
-        seen_ids.add(rule.rule_id)
-        rules.append(rule)
-    return tuple(rules)
+        parsed_any = True
+        try:
+            tokens = _tokenize(stripped, source, line_no)
+            windows = version >= WINDOW_RULE_VERSION
+            yield _LineParser(tokens, source, line_no, windows=windows).parse_rule()
+        except RuleSyntaxError as err:
+            yield err
 
 
 def parse_never(text: str, source: str, line: int) -> tuple[str, tuple[Condition, ...]]:
@@ -462,7 +487,16 @@ class _LineParser:
                 f"expected arg.<name> or result.<name> before the operator, got {left.text!r}"
             )
         op = self._operator(_ALL_OPS)
-        return FieldTest(field=Field(source=origin, name=name), op=op, value=self._value(op))
+        value = self._value(op)
+        if origin == "outcome":
+            if op not in (Op.EQ, Op.NE):
+                self._fail("outcome only supports == and !=")
+            if name == "status":
+                if not isinstance(value, str) or value not in TERMINAL | {"pending"}:
+                    self._fail("expected a known outcome status")
+            elif name != "completed" or not isinstance(value, bool):
+                self._fail("use outcome.status or outcome.completed with a boolean")
+        return FieldTest(field=Field(source=origin, name=name), op=op, value=value)
 
     def _value(self, op: Op) -> Scalar | CallRef:
         token = self._take("value")

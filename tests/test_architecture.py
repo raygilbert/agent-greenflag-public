@@ -11,7 +11,8 @@ Rule 2: only agent_greenflag.engine.dogwood may import a Dogwood binding (a modu
 Rule 4: only agent_greenflag.prove.solver may import z3 (or z3.*).
 Rule 5: only agent_greenflag.cli, agent_greenflag.prove.* and agent_greenflag.learn.verify may
 import agent_greenflag.prove.
-Rule 6: only agent_greenflag.prove.* may import yaml (or yaml.*).
+Rule 6: only agent_greenflag.prove.* and agent_greenflag.policy_tests.suite (the policy test
+file reader, loaded lazily by `greenflag test`) may import yaml (or yaml.*).
 Rule 7: only agent_greenflag.cli and agent_greenflag.learn.* may import agent_greenflag.learn.
 Rule 8: agent_greenflag.learn.mine is pure: it imports only agent_greenflag.model and
 agent_greenflag.rules.
@@ -41,6 +42,7 @@ VERIFY_MODULE = "agent_greenflag.learn.verify"
 Z3_PACKAGE = "z3"
 YAML_PACKAGE = "yaml"
 LEARN_PACKAGE = "agent_greenflag.learn"
+POLICY_SUITE_MODULE = "agent_greenflag.policy_tests.suite"
 
 
 def _within(name: str, prefix: str) -> bool:
@@ -50,7 +52,9 @@ def _within(name: str, prefix: str) -> bool:
 def _breaks_prove_seams(importer: str, imported: str) -> bool:
     if _within(imported, Z3_PACKAGE) and importer != SOLVER_MODULE:
         return True
-    if _within(imported, YAML_PACKAGE) and not _within(importer, PROVE_PACKAGE):
+    if _within(imported, YAML_PACKAGE) and not (
+        _within(importer, PROVE_PACKAGE) or importer == POLICY_SUITE_MODULE
+    ):
         return True
     return (
         _within(imported, PROVE_PACKAGE)
@@ -317,6 +321,23 @@ def test_a_prove_module_may_import_yaml() -> None:
 
 def test_the_prove_package_init_may_import_yaml() -> None:
     assert find_violations("agent_greenflag.prove", "import yaml\n", is_package=True) == []
+
+
+def test_the_policy_suite_reader_may_import_yaml() -> None:
+    assert find_violations(POLICY_SUITE_MODULE, "import yaml\n") == []
+
+
+def test_another_policy_tests_module_importing_yaml_is_caught() -> None:
+    assert find_violations("agent_greenflag.policy_tests.runner", "import yaml\n") == [
+        "agent_greenflag.policy_tests.runner:1 imports yaml"
+    ]
+
+
+def test_a_policy_tests_module_importing_z3_or_the_prover_is_caught() -> None:
+    assert find_violations(POLICY_SUITE_MODULE, "import z3\nimport agent_greenflag.prove\n") == [
+        "agent_greenflag.policy_tests.suite:1 imports z3",
+        "agent_greenflag.policy_tests.suite:2 imports agent_greenflag.prove",
+    ]
 
 
 def test_importing_the_cli_loads_neither_z3_nor_yaml() -> None:

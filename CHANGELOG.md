@@ -2,6 +2,13 @@
 
 Each release of agent-greenflag is listed here, newest first. The version in `pyproject.toml` matches the release tag.
 
+## 0.3.1 (2026-12-22)
+
+- Match results to the correct tool call when identical requests overlap, even after a session restarts.
+- Write rules that distinguish approval to run a tool from successful execution. Check the returned business decision separately.
+- Enable strict mode in Python, hooks or the MCP proxy to validate calls and results against the tool model.
+- Check concrete policy scenarios with `greenflag test` alongside `greenflag check`. The refunds starter includes both allowed and denied calls.
+
 ## 0.3.0 (2026-12-21)
 
 agent-greenflag is now on PyPI, with a reference for writing your own rules and a few library additions found while integrating it with another agent.

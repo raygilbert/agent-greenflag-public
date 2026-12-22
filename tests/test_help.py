@@ -25,10 +25,13 @@ RUN_ORDER = (
     "hook",
     "serve",
     "check",
+    "lint",
+    "test",
     "diff",
     "learn",
     "review",
     "mark",
+    "discover",
 )
 EXPECTED_EXIT = {
     "init": 0,
@@ -37,10 +40,13 @@ EXPECTED_EXIT = {
     "hook": 2,
     "serve": 0,
     "check": 0,
+    "lint": 0,
+    "test": 0,
     "diff": 0,
     "learn": 0,
     "review": 0,
     "mark": 0,
+    "discover": 0,
 }
 SUBPROCESS_TIMEOUT_SECONDS = 60
 TRANSCRIPT_LINE = (

@@ -80,12 +80,12 @@ def test_append_adds_a_line_after_the_existing_ones(tmp_path: Path) -> None:
 BAD_LINES = [
     pytest.param(
         _encode(_without("schema_version")),
-        r"schema_version must be 1, got None",
+        r"schema_version must be 1 or 2, got None",
         id="no-version",
     ),
     pytest.param(
-        _encode(_with(schema_version=2)),
-        r"schema_version must be 1, got 2",
+        _encode(_with(schema_version=3)),
+        r"schema_version must be 1 or 2, got 3",
         id="wrong-version",
     ),
     pytest.param(b"[1, 2]\n", r"expected a JSON object", id="not-an-object"),

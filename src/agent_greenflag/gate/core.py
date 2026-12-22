@@ -27,7 +27,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from agent_greenflag.engine import RuleEngine
-from agent_greenflag.model import Call, Event, Verdict
+from agent_greenflag.engine.validation import ValidatedEngine
+from agent_greenflag.model import Call, Event, Verdict, history_at
 from agent_greenflag.traces import append_event
 
 HistoryEntry = Event | Mapping[str, object]
@@ -61,9 +62,12 @@ class Gate:
         *,
         trace_path: Path | None = None,
         session: str = DEFAULT_SESSION,
+        invocation_id: str | None = None,
         clock: Callable[[], str] = _utc_now,
     ) -> None:
+        self._invocation_id = invocation_id
         self._engine = engine
+        self._strict = engine if isinstance(engine, ValidatedEngine) else None
         self._trace_path = trace_path
         self._session = session
         self._clock = clock
@@ -95,7 +99,13 @@ class Gate:
             return self._record(session_id, seq, proposed, _malformed(err))
         now = self._read_clock()
         try:
-            verdict = self._engine.evaluate(earlier, proposed, now=now)
+            seen = history_at(earlier, len(earlier))
+            identity = self._strict.identity if self._strict else ""
+            if any(event.identity != identity for event in seen):
+                return Verdict(
+                    False, (), "denied: policy or tool model changed, start a new session"
+                )
+            verdict = self._engine.evaluate(seen, proposed, now=now)
         except Exception as err:
             verdict = _gate_error(err)
         return self._record(session_id, seq, proposed, verdict, now)
@@ -119,6 +129,10 @@ class Gate:
         try:
             ts = self._clock() if now is None else now
             decided = Event(
+                outcome="pending" if verdict.allowed else "unknown",
+                invocation_id=self._invocation_id,
+                identity=self._strict.identity if self._strict else "",
+                input_error=(self._strict.input_error(call) or "") if self._strict else "",
                 session=session_id,
                 seq=self._next_seq.get(session_id, 0) if seq is None else seq,
                 ts=ts,

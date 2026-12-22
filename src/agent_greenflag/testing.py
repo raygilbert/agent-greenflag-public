@@ -69,11 +69,30 @@ _TOOLS: tuple[dict[str, object], ...] = (
 )
 
 
-def run_upstream(log: Path, *, ignore_eof: bool = False, pid_file: Path | None = None) -> int:
+LIST_MODES = ("normal", "malformed", "repeat-cursor", "silent", "error")
+
+
+@dataclass(frozen=True, slots=True)
+class Listing:
+    """How tools/list answers. page_size 0 sends every tool on one page; mode misbehaves on the
+    second page (or the only one): malformed sends a line that is not JSON, repeat-cursor sends
+    the cursor it was given, silent never answers, error answers with a JSON-RPC error."""
+
+    page_size: int = 0
+    mode: str = "normal"
+
+
+def run_upstream(
+    log: Path,
+    *,
+    ignore_eof: bool = False,
+    pid_file: Path | None = None,
+    listing: Listing = Listing(),
+) -> int:
     """Answer MCP requests on stdin, one JSON message per line, until stdin ends.
 
     ignore_eof keeps the process alive after stdin ends, as a misbehaving server might. pid_file
-    gets this process id, so a test can check the process is gone.
+    gets this process id, so a test can check the process is gone. listing shapes tools/list.
     """
     if pid_file is not None:
         pid_file.write_text(str(os.getpid()), encoding="utf-8")
@@ -81,6 +100,9 @@ def run_upstream(log: Path, *, ignore_eof: bool = False, pid_file: Path | None =
         message: Mapping[str, object] = json.loads(raw)
         if _is_stray_call(message):
             _write(_result(STRAY_RESPONSE_ID, {}))  # an answer nobody asked for
+        is_listing = message.get("method") == "tools/list" and "id" in message
+        if is_listing and not _list_tools(message, listing):
+            continue
         reply = _answer(message, log)
         if reply is not None:
             _write(reply)
@@ -88,6 +110,35 @@ def run_upstream(log: Path, *, ignore_eof: bool = False, pid_file: Path | None =
         while True:
             time.sleep(_IGNORED_EOF_SLEEP_SECONDS)
     return 0
+
+
+def _list_tools(message: Mapping[str, object], listing: Listing) -> bool:
+    """Answer a tools/list as listing says. False when it was answered (or ignored) here."""
+    if listing.page_size == 0 and listing.mode == "normal":
+        return True
+    params = message.get("params")
+    cursor = params.get("cursor") if isinstance(params, dict) else None
+    page = int(cursor.removeprefix("page-")) if isinstance(cursor, str) else 0
+    misbehave = listing.mode != "normal" and (page == 1 or listing.page_size == 0)
+    request_id = _integer_if_whole(message["id"])
+    if misbehave and listing.mode == "malformed":
+        sys.stdout.write("this is not json\n")
+        sys.stdout.flush()
+        return False
+    if misbehave and listing.mode == "silent":
+        return False
+    if misbehave and listing.mode == "error":
+        _write(_error(request_id, METHOD_NOT_FOUND, "tools/list is broken"))
+        return False
+    size = listing.page_size or len(_TOOLS)
+    tools = list(_TOOLS[page * size : (page + 1) * size])
+    result: dict[str, object] = {"tools": tools}
+    if misbehave and listing.mode == "repeat-cursor":
+        result["nextCursor"] = cursor if isinstance(cursor, str) else "page-0"
+    elif (page + 1) * size < len(_TOOLS):
+        result["nextCursor"] = f"page-{page + 1}"
+    _write(_result(request_id, result))
+    return False
 
 
 def _write(message: Mapping[str, object]) -> None:
@@ -203,8 +254,11 @@ class FakeMcpHarness:
     traces under <root>/traces, session id "harness". The fake upstream logs to <root>/upstream.log.
     """
 
-    def __init__(self, root: Path, *, example: str, upstream_args: Sequence[str] = ()) -> None:
+    def __init__(
+        self, root: Path, *, example: str, upstream_args: Sequence[str] = (), strict: bool = False
+    ) -> None:
         self._root = root
+        self._strict = strict
         self._example = example
         self._upstream_args = tuple(upstream_args)
         self._proc: subprocess.Popen[bytes] | None = None
@@ -226,6 +280,7 @@ class FakeMcpHarness:
             "-m",
             "agent_greenflag.cli",
             "serve",
+            *(["--strict", str(self._root / "tools.yaml")] if self._strict else []),
             "--rules",
             str(rules),
             "--traces",
@@ -366,8 +421,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     upstream.add_argument("--log", required=True, type=Path, help="file to log tools/call to")
     upstream.add_argument("--ignore-eof", action="store_true", help="stay alive after stdin ends")
     upstream.add_argument("--pid-file", type=Path, help="file to write this process id to")
+    upstream.add_argument("--page-size", type=int, default=0, help="tools per tools/list page")
+    upstream.add_argument("--list-mode", choices=LIST_MODES, default="normal", help="misbehave")
     parsed = parser.parse_args(None if argv is None else list(argv))
-    return run_upstream(parsed.log, ignore_eof=parsed.ignore_eof, pid_file=parsed.pid_file)
+    listing = Listing(parsed.page_size, parsed.list_mode)
+    return run_upstream(
+        parsed.log, ignore_eof=parsed.ignore_eof, pid_file=parsed.pid_file, listing=listing
+    )
 
 
 if __name__ == "__main__":

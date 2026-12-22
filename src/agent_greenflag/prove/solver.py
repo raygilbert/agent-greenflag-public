@@ -36,6 +36,10 @@ kept. It is returned only when exactly a float, else the answer is Unknown (neve
 Sums over a `number` field are refused with Unknown: Python sums floats, which can overflow to
 inf, while Z3 Reals cannot. Sums over `integer` fields are exact on both sides.
 
+`find_divergence` builds the same formulas for two rule sets over one set of step variables:
+every call but the last allowed by both, the last denied by one and allowed by the other. It is
+the search behind `greenflag diff --prove` (agent_greenflag.prove.policydiff).
+
 `evaluate_concrete` feeds a concrete history and call to the same encoding as constants, so the
 tests can compare it with BuiltinEngine. It returns Unknown for anything it cannot represent
 exactly (an undeclared field, an off-type value, a non-finite number, an unmodeled tool).
@@ -228,9 +232,48 @@ def _search(
 ) -> Found | Unknown | None:
     """Solve for exactly `steps` calls. None means no violation of that length."""
     encoding = _Encoding.symbolic(rules, tools, steps, windowed=_uses_windows(rules, prop))
+    return _solve(encoding, encoding.constraints(prop), deadline, session)
+
+
+def find_divergence(
+    denying: Sequence[Rule],
+    allowing: Sequence[Rule],
+    tools: ToolModel,
+    *,
+    steps: int,
+    deadline: float,
+    session: str = "diff",
+) -> Found | Unknown | None:
+    """Search for exactly `steps` calls on which two rule sets first disagree.
+
+    Every call before the last is allowed by both rule sets, so both look back over the same
+    executed events with the same arguments, results and times. The last call is denied by
+    `denying` and allowed by `allowing`. Its result is not constrained (it has not happened
+    yet), so the caller should drop it. None means no such sequence of exactly `steps` calls.
+    `deadline` is a time.monotonic() value; running out of time, a solver that gives up, or an
+    input the encoding refuses is Unknown, never None. Callers must replay a Found through
+    BuiltinEngine with both rule sets before reporting it.
+    """
+    if steps < 1:
+        raise ValueError(f"steps must be at least 1, got {steps}")
+    if deadline - time.monotonic() <= 0:
+        return Unknown("timeout")
+    windowed = _uses_windows([*denying, *allowing], None)
+    try:
+        deny = _Encoding.symbolic(denying, tools, steps, windowed=windowed)
+        allow = deny.with_rules(allowing)
+        return _solve(deny, deny.divergence_constraints(allow), deadline, session)
+    except _Unsupported as err:
+        return Unknown(str(err))
+
+
+def _solve(
+    encoding: _Encoding, constraints: Sequence[z3.BoolRef], deadline: float, session: str
+) -> Found | Unknown | None:
+    """Solve the constraints, prefer readable integral values, and read the model's events."""
     solver = z3.Solver()
     solver.set("random_seed", RANDOM_SEED)
-    solver.add(*encoding.constraints(prop))
+    solver.add(*constraints)
     verdict = _check(solver, deadline)
     if verdict != z3.sat:
         return None if verdict == z3.unsat else Unknown(_why_unknown(solver.reason_unknown()))
@@ -583,6 +626,27 @@ class _Encoding:
             if _is_true(self._fires(rule.tool, rule.conditions, last, f"rule {rule.rule_id}"))
         )
 
+    def with_rules(self, rules: Sequence[Rule]) -> _Encoding:
+        """Another rule set over the same variables: the same calls, results and times."""
+        return _Encoding(rules, self._tools, self._steps, self._selector, self._vars, self._times)
+
+    def divergence_constraints(self, allowing: _Encoding) -> list[z3.BoolRef]:
+        """Every call but the last allowed under both encodings; the last denied here, allowed
+        under `allowing`. The last call's result gets no `ensures` facts: it is not known yet."""
+        known = len(self._tools.tools)
+        found: list[z3.BoolRef] = [z3.BoolVal(known > 0)]
+        found.extend(self._time_order())
+        last = self._steps - 1
+        for i in range(self._steps):
+            found.append(z3.And(self._selector[i] >= 0, self._selector[i] < known))
+            if i < last:
+                found.extend(self._ensured(i))
+                found.append(z3.Not(self._any_forbid_fires(i)))
+                found.append(z3.Not(allowing._any_forbid_fires(i)))
+        found.append(self._any_forbid_fires(last))
+        found.append(z3.Not(allowing._any_forbid_fires(last)))
+        return found
+
     def constraints(self, prop: Property) -> list[z3.BoolRef]:
         known = len(self._tools.tools)
         found: list[z3.BoolRef] = [z3.BoolVal(known > 0)]
@@ -757,6 +821,8 @@ class _Encoding:
     ) -> list[z3.BoolRef]:
         """For each earlier step j: it is an executed `tool` event passing every test, and
         inside the window when there is one."""
+        if any(test.field.source == "outcome" for test in tests):
+            raise _Unsupported("tool outcomes are not modeled")
         spec = self._tools.lookup(tool)
         if spec is None:
             return []

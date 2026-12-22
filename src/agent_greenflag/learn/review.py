@@ -34,6 +34,7 @@ from agent_greenflag.learn.proposals import (
     decide_once,
     decision_state,
     new_decision,
+    precedence_note,
     proposal_digest,
     read_decisions,
     read_proposals,
@@ -256,6 +257,8 @@ def _list(root: Path, rules_arg: str) -> int:
             print(clean_text(proposal.id))
             if proposal.sentence:
                 print(f"  {clean_text(proposal.sentence)}")
+            if note := precedence_note(proposal.pattern):
+                print(f"  {note}")
         elif state == "approved" and _applied_id(decisions, proposal.id) not in applied:
             print(f"{clean_text(proposal.id)}  approved, not applied")
         else:

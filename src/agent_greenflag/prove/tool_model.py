@@ -232,6 +232,36 @@ class ReferenceCheckError(Exception):
     """A rule or property names something tools.yaml does not declare. `<file>:<line>: <reason>`."""
 
 
+class ProblemKind(StrEnum):
+    """What a ReferenceProblem is about. Stable values: `greenflag lint` maps them to codes."""
+
+    UNKNOWN_TOOL = "unknown-tool"
+    UNKNOWN_FIELD = "unknown-field"
+    INCOMPATIBLE_TYPES = "incompatible-types"
+    NONNUMERIC_SUM = "nonnumeric-sum"
+    PATTERN_FROM_CALL = "pattern-from-call"
+
+
+@dataclass(frozen=True, slots=True)
+class ReferenceProblem:
+    """One misfit between a clause and tools.yaml.
+
+    `reason` is the text check_references reports. For UNKNOWN_TOOL and UNKNOWN_FIELD, `name` is
+    the undeclared name, `ref` how the clause wrote it (`call.amunt`, `result.ok`, `refund.amt`),
+    `tool` the tool it was looked up on (empty for a tool), `declared` the names that would have
+    fitted, and `elsewhere` the namespace (`arg` or `result`) of the same tool that does declare
+    it, if any.
+    """
+
+    kind: ProblemKind
+    reason: str
+    name: str = ""
+    ref: str = ""
+    tool: str = ""
+    declared: tuple[str, ...] = ()
+    elsewhere: str = ""
+
+
 @dataclass(frozen=True, slots=True)
 class _Site:
     """Where a clause came from, for error messages."""
@@ -260,13 +290,58 @@ def check_references(
     verified: set[str] = set()
     for rule in rules:
         site = _Site(rules_path, rule.line, f"rule {rule.rule_id!r}")
-        _check_clause(tools, site, rule.tool, rule.conditions)
+        _raise_first(site, clause_problems(tools, rule.tool, rule.conditions))
         verified |= _tool_names(rule.tool, rule.conditions)
     for prop in properties:
         site = _Site(properties_path, prop.line, f"property {prop.id!r}")
-        _check_clause(tools, site, prop.tool, prop.conditions)
+        _raise_first(site, clause_problems(tools, prop.tool, prop.conditions))
         verified |= _tool_names(prop.tool, prop.conditions)
     return tuple(sorted(verified))
+
+
+def _raise_first(site: _Site, problems: Sequence[ReferenceProblem]) -> None:
+    if problems:
+        raise site.fail(problems[0].reason)
+
+
+def clause_problems(
+    tools: ToolModel, tool: str, conditions: tuple[Condition, ...]
+) -> tuple[ReferenceProblem, ...]:
+    """Every misfit in one `<tool> when ...` clause, in the order check_references meets them.
+
+    A part that names something undeclared is reported once and not checked further, so one
+    typo gives one problem: an unknown earlier tool skips its tests, and an unknown call tool
+    skips every check that needs the call's arguments.
+    """
+    problems: list[ReferenceProblem] = []
+    call = tools.lookup(tool)
+    if call is None:
+        problems.append(_unknown_tool(tools, tool))
+    for condition in conditions:
+        match condition:
+            case CallTest():
+                if call is None:
+                    continue
+                if condition.name not in call.args:
+                    problems.append(_unknown_field(call, "call", condition.name))
+                    continue
+                label = f"call.{condition.name}"
+                left = call.args[condition.name]
+                problems += _value_problems(call, label, left, condition.op, condition.value)
+            case Seen() | Count():
+                earlier = tools.lookup(condition.tool)
+                if earlier is None:
+                    problems.append(_unknown_tool(tools, condition.tool))
+                    continue
+                for test in condition.tests:
+                    problems += _test_problems(call, earlier, test)
+            case Sum():
+                earlier = tools.lookup(condition.tool)
+                if earlier is None:
+                    problems.append(_unknown_tool(tools, condition.tool))
+                    continue
+                problems += _sum_problems(call, earlier, condition)
+    return tuple(problems)
 
 
 def _tool_names(tool: str, conditions: tuple[Condition, ...]) -> set[str]:
@@ -277,76 +352,97 @@ def _tool_names(tool: str, conditions: tuple[Condition, ...]) -> set[str]:
     return names
 
 
-def _check_clause(
-    tools: ToolModel, site: _Site, tool: str, conditions: tuple[Condition, ...]
-) -> None:
-    call = _declared(tools, site, tool)
-    for condition in conditions:
-        match condition:
-            case CallTest():
-                if condition.name not in call.args:
-                    raise site.fail(f"names unknown arg {condition.name!r} of tool {tool!r}")
-                label = f"call.{condition.name}"
-                left = call.args[condition.name]
-                _check_value(site, call, label, left, condition.op, condition.value)
-            case Seen() | Count():
-                earlier = _declared(tools, site, condition.tool)
-                for test in condition.tests:
-                    _check_test(site, call, earlier, test)
-            case Sum():
-                earlier = _declared(tools, site, condition.tool)
-                _check_sum(site, call, earlier, condition)
+def _unknown_tool(tools: ToolModel, name: str) -> ReferenceProblem:
+    return ReferenceProblem(
+        ProblemKind.UNKNOWN_TOOL,
+        f"names unknown tool {name!r}",
+        name=name,
+        ref=name,
+        declared=tuple(spec.name for spec in tools.tools),
+    )
 
 
-def _declared(tools: ToolModel, site: _Site, name: str) -> ToolSpec:
-    spec = tools.lookup(name)
-    if spec is None:
-        raise site.fail(f"names unknown tool {name!r}")
-    return spec
+def _unknown_field(spec: ToolSpec, where: str, name: str, ref: str = "") -> ReferenceProblem:
+    """An undeclared name. `where` is `call` or `arg` (an argument) or `result` (a result field)."""
+    namespace = spec.result if where == "result" else spec.args
+    other = spec.args if where == "result" else spec.result
+    kind = "result field" if where == "result" else "arg"
+    return ReferenceProblem(
+        ProblemKind.UNKNOWN_FIELD,
+        f"names unknown {kind} {name!r} of tool {spec.name!r}",
+        name=name,
+        ref=ref or f"{where}.{name}",
+        tool=spec.name,
+        declared=tuple(namespace),
+        elsewhere=("arg" if where == "result" else "result") if name in other else "",
+    )
 
 
-def _check_test(site: _Site, call: ToolSpec, earlier: ToolSpec, test: FieldTest) -> None:
+def _test_problems(
+    call: ToolSpec | None, earlier: ToolSpec, test: FieldTest
+) -> list[ReferenceProblem]:
+    if test.field.source == "outcome":
+        return []
     declared = earlier.args if test.field.source == "arg" else earlier.result
     if test.field.name not in declared:
-        kind = "arg" if test.field.source == "arg" else "result field"
-        raise site.fail(f"names unknown {kind} {test.field.name!r} of tool {earlier.name!r}")
+        return [_unknown_field(earlier, test.field.source, test.field.name)]
     label = f"{test.field.source}.{test.field.name}"
-    _check_value(site, call, label, declared[test.field.name], test.op, test.value)
+    return _value_problems(call, label, declared[test.field.name], test.op, test.value)
 
 
-def _check_sum(site: _Site, call: ToolSpec, earlier: ToolSpec, condition: Sum) -> None:
+def _sum_problems(
+    call: ToolSpec | None, earlier: ToolSpec, condition: Sum
+) -> list[ReferenceProblem]:
+    problems: list[ReferenceProblem] = []
     if condition.field not in earlier.args:
-        raise site.fail(f"names unknown arg {condition.field!r} of tool {earlier.name!r}")
-    _require_numeric(site, f"{earlier.name}.{condition.field}", earlier.args[condition.field])
+        ref = f"{earlier.name}.{condition.field}"
+        problems.append(_unknown_field(earlier, "arg", condition.field, ref))
+    else:
+        kind = earlier.args[condition.field]
+        problems += _numeric_problems(f"{earlier.name}.{condition.field}", kind)
     for test in condition.tests:
-        _check_test(site, call, earlier, test)
-    if condition.plus_call is not None:
+        problems += _test_problems(call, earlier, test)
+    if condition.plus_call is not None and call is not None:
         if condition.plus_call not in call.args:
-            raise site.fail(f"names unknown arg {condition.plus_call!r} of tool {call.name!r}")
-        _require_numeric(site, f"call.{condition.plus_call}", call.args[condition.plus_call])
+            problems.append(_unknown_field(call, "call", condition.plus_call))
+        else:
+            what = f"call.{condition.plus_call}"
+            problems += _numeric_problems(what, call.args[condition.plus_call])
+    return problems
 
 
-def _require_numeric(site: _Site, what: str, kind: FieldType) -> None:
-    if kind not in (FieldType.INTEGER, FieldType.NUMBER):
-        raise site.fail(f"sums {what} ({kind}), which is not a number")
+def _numeric_problems(what: str, kind: FieldType) -> list[ReferenceProblem]:
+    if kind in (FieldType.INTEGER, FieldType.NUMBER):
+        return []
+    reason = f"sums {what} ({kind}), which is not a number"
+    return [ReferenceProblem(ProblemKind.NONNUMERIC_SUM, reason, ref=what)]
 
 
-def _check_value(
-    site: _Site, call: ToolSpec, left: str, left_type: FieldType, op: Op, value: Scalar | CallRef
-) -> None:
+def _value_problems(
+    call: ToolSpec | None,
+    left: str,
+    left_type: FieldType,
+    op: Op,
+    value: Scalar | CallRef,
+) -> list[ReferenceProblem]:
     if isinstance(value, CallRef):
+        if call is None:
+            return []
         if value.name not in call.args:
-            raise site.fail(f"names unknown arg {value.name!r} of tool {call.name!r}")
+            return [_unknown_field(call, "call", value.name)]
         if op in (Op.MATCHES, Op.NOT_MATCHES):
-            raise site.fail(
+            reason = (
                 f"uses call.{value.name} as the pattern of {left} {op}; "
                 "a pattern must be a string literal"
             )
+            return [ReferenceProblem(ProblemKind.PATTERN_FROM_CALL, reason, ref=left)]
         right_type = call.args[value.name]
     else:
         right_type = _literal_type(value)
-    if not comparable(left_type, op, right_type):
-        raise site.fail(
-            f"compares {left} ({left_type}) {op} {_article(right_type)} {right_type} value; "
-            "the engine could never decide it"
-        )
+    if comparable(left_type, op, right_type):
+        return []
+    reason = (
+        f"compares {left} ({left_type}) {op} {_article(right_type)} {right_type} value; "
+        "the engine could never decide it"
+    )
+    return [ReferenceProblem(ProblemKind.INCOMPATIBLE_TYPES, reason, ref=left)]

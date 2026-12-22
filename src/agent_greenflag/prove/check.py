@@ -7,6 +7,8 @@ is declared, then asks the solver about each property in file order.
 Output on stdout, one block per property, then two closing lines:
     TIMEOUT <id>: not proved, stopped at depth D of M after S s. Raise --timeout or lower --depth.
     ok   <id>: proved to depth N (tools.yaml model, X s)
+    warn <tool>: no allowed <tool> call within depth N, so every property on it holds trivially
+    warn <tool>: could not tell whether <tool> can run within depth N (<reason>)
     FAIL <id>: counterexample in K calls (depth N, tools.yaml model), confirmed by the engine
       1. <tool> <args as JSON>   (followed by "at <UTC time>" when the rules use `within`)
       trace: <out>/<id>.jsonl
@@ -16,6 +18,12 @@ Output on stdout, one block per property, then two closing lines:
     proved under the tools.yaml model; unmodeled tools are invisible.
 The notes and the limits line print whenever at least one property ran; the time-window note only
 when a rule or property uses `within`. Errors go to stderr.
+
+Reachability: after the properties, each distinct tool a property protects is searched for one
+allowed call under the same rules, model and depth. A safety property also holds when the rules
+forbid its tool outright, so a `warn` line says when that happened, or when the search could not
+tell (timeout, or an expression the solver refuses: never reported as unreachable). A tool that
+is reachable prints nothing. A warn line does not change the exit code.
 
 A counterexample is saved only after `witness.confirm` replays it through the built-in engine, so
 a prover bug is never reported as a finding. A property that proves removes its stale trace.
@@ -81,7 +89,7 @@ PROGRESS_AFTER_SECONDS = 1.0
 
 ASSUMPTION_NOTE = (
     "note: a proof assumes every call's arguments are present and match their tools.yaml types; "
-    "the live gate does not enforce that."
+    "the live gate does not enforce that by default."
 )
 WINDOW_NOTE = (
     "note: time windows assume every event is stamped, in order, by one clock; "
@@ -115,6 +123,10 @@ def run_check(argv: Sequence[str]) -> int:
         depth = _parse_depth(parsed.depth)
         timeout_s = _parse_timeout(parsed.timeout)
         inputs = load_inputs(Path(parsed.rules), Path(parsed.properties), Path(parsed.tools))
+        if parsed.identity:
+            from agent_greenflag.prove.strict import identity
+
+            print(identity(inputs.rules, inputs.tools))
         return _check_all(inputs, depth, timeout_s, parsed.out, parsed.rules)
     except CheckError as err:
         _fail(str(err))
@@ -132,6 +144,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--rules", default=str(DEFAULT_RULES), help="a .dw rule file, or a folder of them"
     )
+    parser.add_argument("--identity", action="store_true")
     parser.add_argument("--properties", default=str(DEFAULT_PROPERTIES), help="the properties file")
     parser.add_argument("--tools", default=str(DEFAULT_TOOLS), help="the tool model file")
     parser.add_argument(
@@ -218,6 +231,8 @@ def _check_all(inputs: Inputs, depth: int, timeout_s: float, out: str, rules: st
     status = PROVED_EXIT
     for prop in inputs.properties:
         status = max(status, _check_one(inputs, prop, depth, timeout_s, Path(out), rules))
+    for tool in dict.fromkeys(prop.tool for prop in inputs.properties):
+        _warn_if_unreachable(inputs, tool, depth, timeout_s)
     print(ASSUMPTION_NOTE)
     conditions = [c for rule in inputs.rules for c in rule.conditions]
     conditions += [c for prop in inputs.properties for c in prop.conditions]
@@ -225,6 +240,42 @@ def _check_all(inputs: Inputs, depth: int, timeout_s: float, out: str, rules: st
         print(WINDOW_NOTE)
     print(LIMITS_LINE)
     return status
+
+
+def reachable(
+    inputs: Inputs, tool: str, depth: int, timeout_s: float
+) -> Found | NotFound | Unknown:
+    """Search for one allowed call to tool. Found holds a run the engine confirmed allows it.
+
+    A Found that the engine does not confirm becomes Unknown, so a prover bug never reads as
+    reachable, and running out of time is Unknown, never NotFound.
+    """
+    target = Property(f"reach-{tool}", "reachability", tool, (), 0)
+    outcome = find_violation(inputs.rules, inputs.tools, target, depth=depth, timeout_s=timeout_s)
+    if isinstance(outcome, Found) and not witness.confirm(inputs.rules, target, outcome.events):
+        return Unknown("the example the solver found was not confirmed by the engine")
+    return outcome
+
+
+def _warn_if_unreachable(inputs: Inputs, tool: str, depth: int, timeout_s: float) -> None:
+    shown = display_value(tool)
+    try:
+        outcome = reachable(inputs, tool, depth, timeout_s)
+    except Exception as err:  # a warning must never stop the report or change the exit code
+        outcome = Unknown(f"unexpected error {type(err).__name__}")
+    match outcome:
+        case Found():
+            return
+        case NotFound():
+            print(
+                f"warn {shown}: no allowed {shown} call within depth {depth}, "
+                "so every property on it holds trivially"
+            )
+        case Unknown():
+            print(
+                f"warn {shown}: could not tell whether {shown} can run within depth {depth} "
+                f"({clean_text(outcome.reason)})"
+            )
 
 
 def _uses_windows(conditions: Sequence[Condition]) -> bool:

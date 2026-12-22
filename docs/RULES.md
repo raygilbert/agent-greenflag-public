@@ -41,8 +41,34 @@ Names are letters, digits, `_`, `.` and `-`. Strings are double-quoted and have 
 - **Only calls that ran count.** Look-backs range over earlier calls that were allowed. A denied call never ran.
 - **`matches`** takes a glob (`*` and `?`), case-sensitive. `not matches` is its negation.
 - **Nested names.** `call.details.kind` reads `{"details": {"kind": "medication"}}`. If a flat key `details.kind` also exists and disagrees, the value is ambiguous.
-- **Fail closed.** A condition that cannot be compared (a missing argument, a wrong type, `matches` on a non-string, a non-numeric amount in `sum`) is neither true nor false, and the rule still fires. A misspelled argument name therefore denies every call to that tool, and the reason ends with what could not be checked, such as `(could not be checked: call.comand is missing)`. Run `replay` (and `check`, which knows the declared names) before you turn a new rule on. In a `where` clause the same problem only means that earlier call does not match.
+- **Fail closed.** A condition that cannot be compared (a missing argument, a wrong type, `matches` on a non-string, a non-numeric amount in `sum`) is neither true nor false, and the rule still fires. A misspelled argument name therefore denies every call to that tool, and the reason ends with what could not be checked, such as `(could not be checked: call.comand is missing)`. Run `greenflag lint` (it names the misspelling and suggests the declared name) and `replay` before you turn a new rule on. In a `where` clause the same problem only means that earlier call does not match.
 - **Time windows** need `version 2` at the top of the file. `within 1h` keeps earlier calls at most one hour before the call being decided, edge included. If a needed time is missing, unreadable or in the future, the rule denies and says why.
+
+### Lint codes
+
+`greenflag lint` reports each finding with one of these codes. A code keeps its meaning across releases. Errors exit 1, warnings exit 0 unless `--warnings-as-errors`, info never changes the exit code.
+
+| Code | Severity | Meaning |
+|---|---|---|
+| GF101 | error | a rule line does not parse, including the `version` line (a bad `version` line stops that file, since every later line depends on it) |
+| GF102 | error | a rule file cannot be read: a symlink, not a regular file, over 1 MB, or not UTF-8 |
+| GF103 | error | the rules path holds no rules |
+| GF104 | error | a rule id is used twice across all rule files, compared without case |
+| GF111 | error | `tools.yaml` does not load (the reference checks are then skipped) |
+| GF112 | error | `properties.yaml` does not load |
+| GF121 | error | a clause names a tool `tools.yaml` does not declare |
+| GF122 | error | a clause names an argument or result field its tool does not declare |
+| GF123 | error | an argument written as `result.<name>`, or a result field as `arg.<name>` or `call.<name>` |
+| GF124 | error | a comparison the engine can never decide, given the declared types |
+| GF125 | error | `sum` over a field that is not a number |
+| GF126 | error | a call argument used as a `matches` pattern (`check` refuses it) |
+| GF201 | warning | the same condition, or the same `where` test, twice in one clause |
+| GF202 | warning | two rules with different ids restrict the same tool under the same conditions |
+| GF203 | warning | a `permit` rule: it parses but has no effect yet |
+| GF204 | warning | the gate enforces it but the prover cannot encode it: a `[` or backslash in a pattern, a backslash or a character above U+2FFFF in a string, a sum over a `number` field |
+| GF301 | warning | `--deep`: removing this forbid rule changes no decision within the depth |
+| GF302 | warning | `--deep`: this forbid rule's tool has no allowed call within the depth even without it, so it never fires |
+| GF303 | info | `--deep`: a restricted tool has no allowed call within the depth |
 
 ### Denial reasons
 
@@ -64,24 +90,46 @@ Other Claude Code tools pass through unchecked. A read path is lowercased.
 
 ## Traces (`traces/<session>.jsonl`)
 
-One file per session, one JSON object per line, in call order. The hook, the MCP proxy, `SessionGate` and the importer write them, and `replay`, `learn`, `diff` and `mark` read them. The session id is 1 to 64 letters, digits, `_` or `-`, and it is also the file name.
+One file per session, one JSON object per line, in the order things happened. The hook, the MCP proxy, `SessionGate` and the importer write them, and `replay`, `learn`, `diff` and `mark` read them. The session id is 1 to 64 letters, digits, `_` or `-`, and it is also the file name. New trace files and folders are readable by their owner only.
+
+A trace has two kinds of line. A decision line is written when a call is decided. A result line is appended when that call's tool returns, so a slow result sits after any decisions made while it was pending:
 
 ```json
-{"schema_version": 1, "session": "refunds-01", "seq": 1, "ts": "2026-01-05T09:00:01Z", "tool": "refund", "args": {"order": "1000", "amount": 20}, "result": {"ok": true}, "verdict": {"allowed": true, "reason": "allowed"}, "rule_ids": []}
+{"schema_version": 2, "kind": "decision", "session": "refunds-01", "seq": 0, "ts": "2026-01-05T09:00:00Z", "tool": "terms_response", "args": {"order": "1000"}, "result": null, "verdict": {"allowed": true, "reason": "allowed"}, "rule_ids": []}
+{"schema_version": 2, "kind": "decision", "session": "refunds-01", "seq": 1, "ts": "2026-01-05T09:00:01Z", "tool": "refund", "args": {"order": "1000", "amount": 20}, "result": null, "verdict": {"allowed": false, "reason": "Denied by refund-needs-terms: ..."}, "rule_ids": ["refund-needs-terms"]}
+{"schema_version": 2, "kind": "result", "session": "refunds-01", "seq": 0, "ts": "2026-01-05T09:00:02Z", "result": {"order": "1000", "accepted": true}}
 ```
+
+Decision line:
 
 | Field | Type | Meaning |
 |---|---|---|
-| `schema_version` | integer | Always `1` |
+| `schema_version` | integer | `2` |
+| `kind` | string | `"decision"` |
 | `session` | string | The session id |
 | `seq` | integer | Position in the session, from 0 |
 | `ts` | string | When the call was decided, ISO 8601 with a zone (UTC from the gate) |
 | `tool`, `args` | string, object | The call, with the rule tool and argument names |
-| `result` | any JSON | What the tool returned, or `null` before it is recorded. Must be present |
+| `result` | any JSON | `null` when the result comes on a result line. A result here has no known arrival time (see below). Must be present |
 | `verdict` | object | `allowed` (boolean) and `reason` (string) |
 | `rule_ids` | list of strings | The rules that denied it, empty when allowed |
 
-From Python, `agent_greenflag.gate.read_events` and `write_events` read and write this format, so an application that keeps its own history, as `Gate` callers do, can export it and then run `replay` and `learn` on it.
+Result line:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schema_version` | integer | `2` |
+| `kind` | string | `"result"` |
+| `session` | string | The session id |
+| `seq` | integer | The `seq` of the decision this result answers. Each decision gets at most one result |
+| `ts` | string | When the result was recorded |
+| `result` | any JSON | What the tool returned |
+
+Replay, `diff` and `learn` decide each call with only the results whose lines come before it, so they reach the verdicts the gate reached live. Line order decides this, not `ts`, so equal timestamps are fine.
+
+Version 1 traces (`"schema_version": 1`, no `kind`, the result on the decision line) are still read. They do not say when a result arrived, so it counts for every later decision in the session. A replay of a version 1 trace can therefore allow a call that the gate denied live while its earlier call's result was still pending.
+
+From Python, `agent_greenflag.gate.read_events` and `write_events` read and write this format, so an application that keeps its own history, as `Gate` callers do, can export it and then run `replay` and `learn` on it. Each `Event` carries `result_at`, the number of decisions made before its result arrived (`None` when not known), and `write_events` places result lines from it.
 
 ## Interventions (`interventions.jsonl`)
 
@@ -96,3 +144,37 @@ One file at the root of the workspace, the folder you run commands in. `mark` ap
 ## Proving: `properties.yaml` and `tools.yaml`
 
 Both start with `schema_version: 2`. A property's `never:` takes a rule's condition list (the part after `on`), and every tool, argument and result field that a rule or property names must be declared in `tools.yaml`. The [README](../README.md#propertiesyaml-and-toolsyaml) has an example of each.
+
+## Policy tests (`policy-tests/*.yaml`)
+
+`greenflag test` turns a requirement into a regression test: given these earlier calls, this call must be allowed or denied. It runs the real rule engine with no agent, tool or solver, writes nothing, and never reads the clock. A passing scenario shows how the rules treat that one scenario, not that they hold for every session; `greenflag check` is the proof.
+
+```yaml
+schema_version: 1
+tests:
+  - name: Refund without terms
+    history: []
+    call: {tool: refund, args: {order: "1042", amount: 50}}
+    expect: {decision: deny, rule: refund-needs-terms}
+  - name: Refund with matching acceptance
+    history:
+      - tool: terms_response
+        args: {order: "1042"}
+        result: {order: "1042", accepted: true}
+    call: {tool: refund, args: {order: "1042", amount: 50}}
+    expect: {decision: allow}
+```
+
+`greenflag init refunds` writes this file as `policy-tests/refunds.yaml`, so this runs as written:
+
+```sh
+greenflag init refunds
+greenflag test policy-tests/ --rules rules/
+```
+
+- **Keys:** a scenario has `name`, `history` (optional, default empty), `call` and `expect`. A history step has `tool`, `args`, `result` and `at`; the call has `tool`, `args` and `at`. Any other key, a key repeated at any depth, and a name repeated in one file are refused.
+- **How it runs:** each scenario starts from an empty history. Its history steps run in order through the same rules as the call. A step's `result` joins the history only after the rules allow the step. A denied history step fails the scenario and is named; it never counts as the call's expected denial, because the call never ran.
+- **Expectations:** `decision` is `allow` or `deny`. `rule`, allowed only with `deny`, must be one of the rules that fired; other rules may fire too. It must name a loaded rule.
+- **Times:** `at` is an ISO 8601 time with a zone. Give it on every step of a scenario or on none. Times must not decrease; steps at the same time run in the order written. A scenario that calls a tool with a windowed rule (`within`) must give times.
+- **Finding files:** PATH is a file, or a folder searched recursively for `.yaml` and `.yml` files (default `policy-tests/`). Files run in path order, scenarios in the order written. Every file is checked before any scenario runs.
+- **Output and exit codes:** text by default; `--format json` prints one document with `schema_version`, `outcome`, a result per scenario (expected and actual decision, firing rule ids, reason, the history step that stopped it) and `totals`. Exit 0 when every scenario passed, 1 when a scenario failed, 2 for invalid input, nothing found, rules that cannot load or an engine error. An engine error never passes, whatever was expected.

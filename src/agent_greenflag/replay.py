@@ -46,7 +46,7 @@ from pathlib import Path
 
 from agent_greenflag.engine import RuleEngine
 from agent_greenflag.engine.builtin import args_json, clean_text, display_value
-from agent_greenflag.model import IMPORTED_REASON, Call, Event, Verdict
+from agent_greenflag.model import IMPORTED_REASON, Call, Event, Verdict, history_at
 from agent_greenflag.traces import TraceFormatError, read_events
 from agent_greenflag.workspace import (
     DEFAULT_RULES,
@@ -139,7 +139,8 @@ def replay_session(session: str, events: Sequence[Event], engine: RuleEngine) ->
     """Re-decide one session's events in order. The result depends only on calls, results and
     event times (times matter only to `within` rules).
 
-    Each event is decided at its own `ts`, with the replayed verdicts of the events before it.
+    Each event is decided at its own `ts`, with the replayed verdicts of the events before it and
+    only the results that had arrived by then (model.history_at).
     The recorded verdict is read only to fill recorded_allowed on the first blocked event, and
     recorded_clean and imported for the whole session. None of these feeds a decision.
     """
@@ -148,7 +149,12 @@ def replay_session(session: str, events: Sequence[Event], engine: RuleEngine) ->
     first_block: BlockedEvent | None = None
     for position, event in enumerate(events, start=1):
         try:
-            verdict = engine.evaluate(replayed, event.call, now=event.ts)
+            seen = history_at(replayed, position - 1)
+            verdict = (
+                Verdict(False, (), f"denied: {event.input_error}")
+                if event.input_error
+                else engine.evaluate(seen, event.call, now=event.ts)
+            )
         except Exception as err:
             raise ReplayError(
                 f"cannot replay session {display_value(session)} at seq {event.seq}: "

@@ -1,7 +1,7 @@
 [project]
 name = "agent-greenflag"
-version = "0.3.0"
-description = "Free, local tooling that keeps AI agents inside rules they cannot break."
+version = "0.3.1"
+description = "Prove and enforce the rules your AI agents follow, and learn missing rules from past sessions."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
@@ -61,6 +61,9 @@ ignore = ["S101"]            # assert is the point of pytest
 # Spawning the configured upstream MCP server is the feature (approved 2026-12-03).
 "src/agent_greenflag/gate/mcp_proxy.py" = ["S603"]
 "src/agent_greenflag/testing.py" = ["S603"]
+# Starting the stdio MCP server the user named after `discover --mcp --` is the feature
+# (issue 30; pending Ray's approval in the PR).
+"src/agent_greenflag/prove/discover/mcp_client.py" = ["S603"]
 # Cold-start timing runs our own console script with literal args (approved 2026-12-03).
 "src/agent_greenflag/bench.py" = ["S603"]
 

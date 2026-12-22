@@ -2,7 +2,8 @@
 # The Cayman theme puts a "View on GitHub" button in the page header, linked to this repository.
 title: agent-greenflag
 description: >-
-  Free, local tooling that keeps AI agents inside rules they cannot break, proves the rules
-  hold, and suggests new rules from what the agent actually did.
+  Prove and enforce the rules your AI agents follow. A Z3 prover checks the rules against a model
+  of the agent's tools, a gate enforces them on every call, and new rules are suggested from past
+  sessions.
 theme: jekyll-theme-cayman
 show_downloads: false

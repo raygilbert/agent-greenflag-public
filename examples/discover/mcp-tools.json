@@ -1,0 +1,33 @@
+{
+  "tools": [
+    {
+      "name": "refund",
+      "description": "Refund an amount on an order.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order": {"type": "string"},
+          "amount": {"type": "integer"}
+        },
+        "required": ["order", "amount"]
+      }
+    },
+    {
+      "name": "terms_response",
+      "description": "Look up whether the customer accepted the terms for an order.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {"order": {"type": "string"}},
+        "required": ["order"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "order": {"type": "string"},
+          "accepted": {"type": "boolean"}
+        },
+        "required": ["order", "accepted"]
+      }
+    }
+  ]
+}

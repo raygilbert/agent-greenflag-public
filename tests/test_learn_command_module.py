@@ -108,6 +108,10 @@ def test_a_proposal_has_a_replay_location(learned: tuple[Path, Run]) -> None:
     assert "traces/oncall-07.jsonl:2" in locations
 
 
+def test_precedence_explains_authorization(learned: tuple[Path, Run]) -> None:
+    assert learned[1].out.count("This checks earlier authorization only.") == 2
+
+
 def test_every_proposal_has_a_sentence(learned: tuple[Path, Run]) -> None:
     assert None not in {p.sentence for p in read_proposals(learned[0])}
 

@@ -16,10 +16,10 @@ SessionGate is POSIX only, like the hook and the proxy (it locks each session wi
 
 from __future__ import annotations
 
-import dataclasses
 import os
 from collections.abc import Callable
 from pathlib import Path
+from uuid import uuid4
 
 from agent_greenflag.engine import RuleEngine
 from agent_greenflag.engine.builtin import BuiltinEngine
@@ -30,12 +30,13 @@ from agent_greenflag.gate.session import (
     check_session_id,
     ensure_folder,
     read_history,
-    rewrite_trace,
+    record_result,
     session_lock,
     trace_path,
 )
 from agent_greenflag.model import Call, Verdict
 from agent_greenflag.rules import parse_rules
+from agent_greenflag.traces import TraceReader
 from agent_greenflag.workspace import RuleLoadError, load_builtin_engine
 
 PathLike = str | os.PathLike[str]
@@ -82,6 +83,7 @@ class SessionGate:
         self._engine = rules
         self._traces = Path(traces)
         self._clock = clock
+        self._readers: dict[str, TraceReader] = {}
 
     def decide(self, session: str, call: CallInput) -> Verdict:
         """Return the verdict on call, given every earlier call recorded for session.
@@ -90,34 +92,86 @@ class SessionGate:
         '_' or '-'. call is a Call or a mapping {"tool": ..., "args": {...}}. Never raises: a bad
         session id, an unreadable or unwritable trace, or any other error denies the call.
         """
+        return self._decide(session, call, None)
+
+    def decide_with_id(self, session: str, call: CallInput) -> tuple[Verdict, str | None]:
+        """Return (verdict, handle). Denied calls have no handle.
+
+        verdict, handle = gate.decide_with_id(session, call)
+        if verdict.allowed:
+            gate.record_result(session, call, output, invocation_id=handle)
+
+        Match the handle, session and call exactly, including after restart. Legacy calls
+        without handles still pair newest-first among untagged decisions. Schema 1 and
+        earlier schema 2 records without invocation_id remain untagged. The hook pairs
+        tool_use_id values. MCP retains its request-to-decision sequence mapping.
+        """
+        handle = uuid4().hex
+        verdict = self._decide(session, call, handle)
+        return verdict, handle if verdict.allowed else None
+
+    def _decide(self, session: str, call: CallInput, handle: str | None) -> Verdict:
         try:
             session_id = check_session_id(session)
             ensure_folder(self._traces)
             path = trace_path(self._traces, session_id)
             with session_lock(self._traces, session_id):
-                history = read_history(path)
-                gate = Gate(self._engine, trace_path=path, session=session_id, clock=self._clock)
+                history = read_history(path, self._reader(session_id, path))
+                gate = Gate(
+                    self._engine,
+                    trace_path=path,
+                    session=session_id,
+                    clock=self._clock,
+                    invocation_id=handle,
+                )
                 return gate.decide(history, call, seq=len(history))
         except SessionError as err:
             return Verdict(allowed=False, rule_ids=(), reason=f"denied: {err}")
         except Exception as err:
             return _gate_error(err)
 
-    def record_result(self, session: str, call: CallInput, result: object) -> None:
-        """Attach what a tool returned to the newest allowed, unanswered decision for this call.
+    def _reader(self, session: str, path: Path) -> TraceReader:
+        reader = self._readers.get(session)
+        if reader is None:
+            reader = self._readers[session] = TraceReader(path)
+        return reader
 
-        result must be JSON serializable. Raises ResultNotRecordedError when the session has no
-        such decision or the trace cannot be read or rewritten.
+    def record_result(
+        self,
+        session: str,
+        call: CallInput,
+        result: object,
+        *,
+        invocation_id: str | None = None,
+        outcome: str = "succeeded",
+    ) -> None:
+        """Record what a tool returned for the newest allowed, unanswered decision for this call.
+
+        Use outcome="failed", "cancelled", "timed_out" or "unknown" for other terminal
+        outcomes. A normal return, including None, means succeeded. A prerequisite such as
+        'where outcome.status == "succeeded" and result.approved == true' requires both
+        execution success and business approval. outcome.completed tests arrival alone.
+        Untagged historical results have unknown status. Missing callbacks remain pending.
+
+        The result is appended as its own trace line, so later decisions see it and earlier ones
+        do not, in replay as they did live. result must be JSON serializable. Raises
+        ResultNotRecordedError when the session has no such decision or the trace cannot be read
+        or written.
         """
         try:
             session_id = check_session_id(session)
             proposed: Call = _to_call(call, "call")
             path = trace_path(self._traces, session_id)
             with session_lock(self._traces, session_id):
-                history = read_history(path)
-                index = awaiting_result(history, proposed)
-                updated = list(history)
-                updated[index] = dataclasses.replace(history[index], result=result)
-                rewrite_trace(path, updated)
+                history = read_history(path, self._reader(session_id, path))
+                index = awaiting_result(history, proposed, invocation_id)
+                record_result(
+                    path,
+                    history[index],
+                    result,
+                    self._clock(),
+                    outcome=outcome,
+                    engine=self._engine,
+                )
         except (SessionError, ValueError) as err:
             raise ResultNotRecordedError(str(err)) from err

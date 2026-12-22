@@ -23,7 +23,7 @@ from typing import Literal
 
 from agent_greenflag.engine import RuleEngine
 from agent_greenflag.engine.builtin import BuiltinEngine
-from agent_greenflag.model import Call, Event, Verdict
+from agent_greenflag.model import Call, Event, Verdict, history_at
 from agent_greenflag.rules import Rule, rule_id_key
 
 Side = Literal["old", "new"]
@@ -126,11 +126,16 @@ def _index_rules(rules: Sequence[Rule]) -> dict[str, Rule]:
 
 
 def _replay(events: Sequence[Event], engine: RuleEngine) -> list[Verdict]:
-    """Decide each event in order. The history is this engine's own allowed events so far."""
+    """Decide each event in order. The history is this engine's own events so far, with only
+    the results that had arrived by then."""
     history: list[Event] = []
     verdicts: list[Verdict] = []
-    for event in events:
-        verdict = engine.evaluate(history, event.call, now=event.ts)
+    for position, event in enumerate(events):
+        verdict = (
+            Verdict(False, (), f"denied: {event.input_error}")
+            if event.input_error
+            else engine.evaluate(history_at(history, position), event.call, now=event.ts)
+        )
         verdicts.append(verdict)
         history.append(dataclasses.replace(event, verdict=verdict))
     return verdicts

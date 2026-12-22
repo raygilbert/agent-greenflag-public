@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "order": {"type": "string", "description": "The order to refund."},
+    "amount": {"type": "integer", "description": "Whole currency units."}
+  },
+  "required": ["order", "amount"]
+}
