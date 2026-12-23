@@ -2,6 +2,17 @@
 
 Each release of agent-greenflag is listed here, newest first. The version in `pyproject.toml` matches the release tag.
 
+## 0.3.2 (2026-12-23)
+
+This release improves documentation, navigation and discoverability.
+
+- Improved search visibility with page-specific titles and descriptions.
+- Added an automatically generated XML sitemap.
+- Simplified documentation navigation and removed duplicate headings.
+- Updated PyPI package information with direct links to documentation and source code.
+
+No changes to runtime behavior, policy enforcement or existing APIs.
+
 ## 0.3.1 (2026-12-22)
 
 - Match results to the correct tool call when identical requests overlap, even after a session restarts.

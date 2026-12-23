@@ -1,9 +1,41 @@
-# GitHub Pages settings for the public site. This file exists only in the public copy.
-# The Cayman theme puts a "View on GitHub" button in the page header, linked to this repository.
 title: agent-greenflag
+url: https://raygilbert.github.io
+baseurl: /agent-greenflag-public
 description: >-
-  Prove and enforce the rules your AI agents follow. A Z3 prover checks the rules against a model
-  of the agent's tools, a gate enforces them on every call, and new rules are suggested from past
-  sessions.
+  Enforce rules on AI agent tool calls and verify policies with Z3.
+  Greenflag runs locally with MCP servers, Claude Code hooks and Python.
 theme: jekyll-theme-cayman
 show_downloads: false
+
+# The README becomes the root page. Guides opt into the sitemap with a search title.
+defaults:
+  - scope:
+      path: "GETTING_STARTED.md"
+    values:
+      search_title: Claude Code guardrails with Greenflag
+      description: Replay past Claude Code sessions, test rules against your own tool calls and enable hooks to block actions that violate policy.
+  - scope:
+      path: "docs/RULES.md"
+    values:
+      search_title: AI agent policy rules and file formats | Greenflag
+      description: Write Greenflag rules for tool calls, results and session history. Learn the syntax for conditions, time windows and denial messages.
+  - scope:
+      path: "docs/DISCOVER.md"
+    values:
+      search_title: Generate a tool model with greenflag discover
+      description: Generate tools.yaml from tool schemas, review the inferred fields and prepare a model for checking your agent policies.
+  - scope:
+      path: "docs/EVAL_DESIGN.md"
+    values:
+      search_title: How Greenflag tests agent guardrails and Z3 proofs
+      description: Explore how Greenflag evaluates enforcement, policy verification and rule learning using test cases, independent checks and known errors.
+  - scope:
+      path: "CHANGELOG.md"
+    values:
+      search_title: Greenflag release notes and version history
+      description: Review changes to agent-greenflag, including new policy features, integrations, fixes and compatibility notes for each release.
+  - scope:
+      path: "SECURITY.md"
+    values:
+      search_title: Greenflag security policy and vulnerability reporting
+      description: Read the security policy for agent-greenflag and learn how to report a potential vulnerability privately.
