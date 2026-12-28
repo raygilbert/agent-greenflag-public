@@ -43,6 +43,8 @@ Install it from [PyPI](https://pypi.org/project/agent-greenflag/) with `uv tool 
 
 `uv tool install` puts `greenflag` on your PATH. Replace VERSION in `uv tool install agent-greenflag==VERSION` with the release you want to pin, and `uv tool upgrade agent-greenflag` moves to the newest. `pipx install agent-greenflag` works too. To work on agent-greenflag itself, clone the repository and run `uv run greenflag ...` inside it.
 
+<img src="https://raw.githubusercontent.com/raygilbert/agent-greenflag/main/docs/images/greenflag-refunds.gif" width="800" alt="Greenflag checks a refund rule. Removing the acceptance check allows a refund after the customer declines. Greenflag finds the two-call counterexample and the restored rule passes to depth eight.">
+
 ## See it in three minutes
 
 The refund example shows the whole loop: a business requirement, a proof that the rules keep it, a regression the prover catches, and a replay of past sessions that shows what the regression would have let through. You need Python 3.11 or newer and [uv](https://docs.astral.sh/uv/).

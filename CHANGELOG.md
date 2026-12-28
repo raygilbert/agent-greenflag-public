@@ -4,6 +4,13 @@ Each release of agent-greenflag is listed here, newest first. The version in `py
 
 See [implementation status and remaining limits](STATUS.md) for the first six public reports.
 
+## 0.3.4 (2026-12-28)
+
+- Added an animated README demonstration showing how Greenflag detects a refund policy regression, produces a counterexample and verifies the corrected rule.
+- Renamed the public GitHub repository to https://github.com/raygilbert/agent-greenflag.
+- Updated documentation, website navigation and PyPI project links to use the new repository address.
+- No changes to runtime behavior, policy syntax or existing integrations.
+
 ## 0.3.3 (2026-12-28)
 
 - Added greenflag discover --demo to explore MCP tool discovery without configuring an external server or Python environment.
