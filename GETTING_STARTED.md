@@ -32,6 +32,10 @@ greenflag init coding
 
 ## 3. Import your past sessions
 
+Keep transcripts, traces and proposal evidence private. Tool arguments and results may include secrets. Restrict workspace access, exclude it from version control and remove old sessions when no longer needed. Preserve active traces because later decisions depend on them.
+
+The starter watches Read, WebFetch and Bash. It does not detect all shell reads of secrets or control network tools outside those mappings.
+
 Each Claude Code transcript becomes one trace file in `real/`. The loop keeps going when a file is refused and collects the reasons in `import-errors.txt`.
 
 ```
@@ -193,7 +197,15 @@ print(p.read_text())
 EOF
 ```
 
-Test it in a new Claude Code session in that repository. Ask it to run `mkdir gf-test && rm -rf gf-test`: the delete should be denied with your rule's message. Then ask it to run `ls`, which should go through. `ls ~/greenflag-week/live` should now show one trace for that session.
+Test the step 6 rule without executing either command. From the workspace below, pipe each synthetic Bash request to the hook. Each request is data. The hook evaluates the whole command string it receives, so a compound command may match differently from two separate requests.
+
+```sh
+cd ~/greenflag-week
+printf '%s\n' '{"session_id":"guide-deny","tool_name":"Bash","tool_input":{"command":"rm -rf gf-test"}}' | greenflag hook --traces guide-check/
+printf '%s\n' '{"session_id":"guide-allow","tool_name":"Bash","tool_input":{"command":"ls"}}' | greenflag hook --traces guide-check/
+```
+
+The first request prints `Denied by no-recursive-delete` and exits 2. The second exits 0. Run each line separately if your shell stops on a nonzero exit. This tests the policy. To check the integration, start a new Claude Code session in the configured repository, ask it to run `ls` and confirm a new event appears under `~/greenflag-week/live`.
 
 Then work as usual. Once a day, see what the gate denied:
 

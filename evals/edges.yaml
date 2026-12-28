@@ -1,7 +1,6 @@
 # History edge cases (E2), one small group per look-back operator. Expectations come from the
 # documented rule semantics and the engine docstring, written as the rule should behave.
-# Time-window edges (a call at exactly 60:00 and at 59:59) wait for `within` in the rule
-# language; they are listed in the README as pending.
+# Time-window boundaries run separately in tests/test_builtin_windows.py.
 schema_version: 1
 cases:
   - id: seen-ignores-blocked-event

@@ -37,6 +37,7 @@ def _parser() -> _Parser:
     source.add_argument("--mcp-tools", type=Path)
     source.add_argument("--openapi", type=Path)
     source.add_argument("--mcp", action="store_true")
+    source.add_argument("--demo", action="store_true")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--allow-lossy", action="store_true")
@@ -92,6 +93,21 @@ def _collect(options: argparse.Namespace, command: list[str]) -> tuple[Collector
         return from_openapi(options.openapi), f"OpenAPI {options.openapi}"
     from agent_greenflag.prove.discover.mcp_client import from_live_mcp
 
+    if options.demo:
+        # Use the installed CLI interpreter even when the shell has no Python on PATH.
+        # Discovery never calls tools, so the sample server has nothing to log.
+        import os
+
+        demo = [
+            sys.executable,
+            "-I",
+            "-m",
+            "agent_greenflag.testing",
+            "upstream",
+            "--log",
+            os.devnull,
+        ]
+        return from_live_mcp(demo, options.timeout), "the bundled MCP demo"
     name = Path(command[0]).name
     return from_live_mcp(command, options.timeout), f"a live MCP server ({name})"
 

@@ -2,6 +2,18 @@
 
 Each release of agent-greenflag is listed here, newest first. The version in `pyproject.toml` matches the release tag.
 
+See [implementation status and remaining limits](STATUS.md) for the first six public reports.
+
+## 0.3.3 (2026-12-28)
+
+- Added greenflag discover --demo to explore MCP tool discovery without configuring an external server or Python environment.
+- Improved the Claude Code getting-started guide with deterministic examples of allowed and denied tool calls.
+- Expanded the refund walkthrough to demonstrate policy testing, formal verification, regression detection and recovery.
+- Documented strict runtime validation, tool execution outcomes, proof boundaries and trace privacy considerations.
+- Fixed broken documentation links in the PyPI package description.
+- Updated the CLI reference and documented the implementation status and remaining limitations of the first six public issues.
+- Added automated installation and release smoke tests for macOS and Linux.
+
 ## 0.3.2 (2026-12-23)
 
 This release improves documentation, navigation and discoverability.

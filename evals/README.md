@@ -46,7 +46,7 @@ The four use cases are the design's: refunds, coding, claims and oncall. Refunds
 | Eval | Status | Notes |
 | --- | --- | --- |
 | E1 Golden cases | Built | 66 cases; also measures how many one-rule mutants the cases catch |
-| E2 History edges | Built, partly | 27 cases; time-window edges wait for `within` in the rule language |
+| E2 History edges | Built, partly | 27 cases; time-window boundaries run separately in tests/test_builtin_windows.py |
 | E3 Failure and attack | Built | 15 code-level failures (engine crash, bad input, trace write failure, hook input) and 19 attack cases |
 | E4 Packaging parity | Built | Calls go through the real hook (pre and post), the dict gate and the engine; all must agree with the oracle |
 | E5 Overhead | Built | In-process decision time; process start-up is measured by `agent_greenflag.bench` |

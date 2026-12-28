@@ -124,7 +124,9 @@ def e2_edges(_: Budget) -> EvalResult:
     for case in cases:
         _check_case(result, case.id, parse_rules(case.rules_text, source=case.id), case)
     result.metrics["cases"] = len(cases)
-    result.notes.append("time-window edges are pending: the rule language has no `within` yet")
+    result.notes.append(
+        "E2 excludes time windows. See tests/test_builtin_windows.py for boundary cases."
+    )
     return result
 
 

@@ -6,7 +6,7 @@ It reads one source per run, writes YAML to stdout (or `--out FILE`) and puts ev
 
 ## Sources
 
-Every example runs from the root of this repository against the files in `examples/discover/`, which model the same two refund tools in each format.
+The first three examples run from the root of this repository against the files in `examples/discover/`, which model the same two refund tools in each format.
 
 ### JSON Schema files
 
@@ -38,10 +38,12 @@ greenflag discover --openapi examples/discover/openapi.yaml
 
 ### A live MCP server
 
-`--mcp` starts the command after `--` as a stdio MCP server, exactly as given (no shell), sends `initialize`, lists the tools through every page and stops it. It never sends `tools/call`. One `--timeout` (default 30 seconds) covers the whole exchange, each reply line may be at most 4 MiB and at most 100 pages are read. A reply that is not JSON, an error answer, a repeated cursor, an early exit or the timeout ends the run with exit 2. The server's stderr is not shown. This runs the fake server that the tests use:
+`--mcp` starts the command after `--` as a stdio MCP server, exactly as given (no shell), sends `initialize`, lists the tools through every page and stops it. It never sends `tools/call`. One `--timeout` (default 30 seconds) covers the whole exchange, each reply line may be at most 4 MiB and at most 100 pages are read. A reply that is not JSON, an error answer, a repeated cursor, an early exit or the timeout ends the run with exit 2. The server's stderr is not shown. For your own server use `greenflag discover --mcp -- python server.py` from the directory containing the server. That interpreter needs the server dependencies.
+
+To try live discovery in any empty directory, start the bundled sample server with the command below. It runs under Greenflag’s interpreter even when Python is absent from PATH. Expect YAML containing `echo` and `refund`.
 
 ```sh
-greenflag discover --mcp -- python -m agent_greenflag.testing upstream --log upstream.log
+greenflag discover --demo
 ```
 
 ## Exit codes and writing

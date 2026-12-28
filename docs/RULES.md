@@ -11,6 +11,39 @@ version 2
 forbid refund-needs-terms on refund when unseen terms_response where result.order == call.order and result.accepted == true say "no accepted terms for order {call.order}. Show the terms first."
 ```
 
+### Strict mode
+
+`greenflag check` reasons about the modeled tools, typed arguments and declared result guarantees up to the selected call depth. The default runtime evaluates the rules without requiring every tool to match the model. Both modes apply only to routed calls. Use `--strict tools.yaml` on `serve` or on both hook commands with a model matching that integration. A proof still depends on the accuracy of the model. Start a fresh session when switching models. Compare `greenflag check --identity` with the policy and model identity on the decision. Strict mode rejects unknown tools and missing or mistyped arguments. Invalid results cannot authorize later calls. Validation after execution cannot undo an external action.
+
+Install the Python library in the active environment and run this from a fresh `greenflag init refunds` workspace. Here the order should be a string.
+
+```python
+from agent_greenflag.gate import SessionGate, load_rules
+from agent_greenflag.prove.strict import load_strict
+
+call = {"tool": "terms_response", "args": {"order": 123}}
+default = SessionGate(load_rules("rules"), "default-traces")
+strict = SessionGate(load_strict("rules", "tools.yaml"), "strict-traces")
+assert default.decide("demo", call).allowed
+assert not strict.decide("demo", call).allowed
+```
+
+### Permission, completion and approval
+
+Permission to start a lookup says nothing about its result. A completed call may have failed. A successful lookup can still return a business denial. These example rules show progressively stronger prerequisites for the same service.
+
+```
+forbid wait on proceed when unseen lookup where arg.service == call.service and outcome.completed == true say "Wait for the lookup."
+forbid retry on scale when unseen lookup where arg.service == call.service and outcome.status == "succeeded" say "Require a successful lookup."
+forbid approval on deploy when unseen lookup where arg.service == call.service and outcome.status == "succeeded" and result.approved == true say "Require approval."
+```
+
+Record the execution status separately from the returned decision. A missing callback remains pending. An older result without a status does not establish success. The solver does not model outcome predicates. Test these rules through the runtime and replay. See [the executable example](../tests/test_outcomes.py).
+
+### Checking legitimate workflows
+
+`greenflag check` warns when a protected tool has no allowed call within the bound. This is advisory, including when a tool was intentionally disabled. An inconclusive search produces a separate warning. For a required workflow, run `greenflag test` and require exit 0. The refunds starter expects a $50 refund after acceptance. A $1 cap still permits some refunds but fails that scenario.
+
 ### Grammar
 
 ```

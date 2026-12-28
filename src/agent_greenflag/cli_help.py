@@ -365,6 +365,7 @@ Generate a reviewable tools.yaml from existing tool definitions, and report what
 Usage: greenflag discover --json-schema PATH [options]
        greenflag discover --mcp-tools FILE [options]
        greenflag discover --openapi FILE [options]
+       greenflag discover --demo [options]
        greenflag discover --mcp [options] -- COMMAND [ARGS...]
 
 Sources (exactly one):
@@ -374,6 +375,7 @@ Sources (exactly one):
                       pages; reads inputSchema and outputSchema
   --openapi FILE      a local OpenAPI 3.0 or 3.1 document, JSON or YAML; one tool per
                       operationId. Remote references are never fetched.
+  --demo              list tools from the bundled sample MCP server
   --mcp               start COMMAND (no shell) as a stdio MCP server, list its tools through
                       every page and stop it. tools/call is never sent.
 
@@ -381,7 +383,7 @@ Options:
   --out FILE          write here instead of stdout. Refuses an existing file.
   --force             with --out: replace an existing file (manual edits in it are lost)
   --allow-lossy       write an approximation when something could not be carried (exit 1)
-  --timeout SECONDS   --mcp only: time for the whole exchange (default: 30)
+  --timeout SECONDS   --mcp or --demo: time for the whole exchange (default: 30)
   -h, --help          show this help and exit
 
 Optional, nullable, enum and range constraints keep the field with its base type; arrays,
@@ -395,7 +397,7 @@ nothing written: a known loss without --allow-lossy, invalid input, a transport 
 existing --out without --force.
 
 Example:
-  greenflag discover --mcp -- python -m agent_greenflag.testing upstream --log upstream.log
+  greenflag discover --demo
 """,
 }
 

@@ -4,6 +4,8 @@ about: Something agent-greenflag did that it should not have, or did not do that
 labels: bug
 ---
 
+For suspected policy bypasses or other security issues, [report privately](https://github.com/raygilbert/agent-greenflag-public/security/advisories/new). Do not attach real traces or secrets to a public issue.
+
 **What happened**
 
 **What you expected**
