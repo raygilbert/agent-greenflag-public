@@ -1,6 +1,6 @@
 title: agent-greenflag
 url: https://raygilbert.github.io
-baseurl: /agent-greenflag-public
+baseurl: /agent-greenflag
 description: >-
   Enforce rules on AI agent tool calls and verify policies with Z3.
   Greenflag runs locally with MCP servers, Claude Code hooks and Python.

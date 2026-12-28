@@ -25,11 +25,11 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://raygilbert.github.io/agent-greenflag-public/"
-Source = "https://github.com/raygilbert/agent-greenflag-public"
-Documentation = "https://raygilbert.github.io/agent-greenflag-public/docs/RULES.html"
-Changelog = "https://github.com/raygilbert/agent-greenflag-public/blob/main/CHANGELOG.md"
-Issues = "https://github.com/raygilbert/agent-greenflag-public/issues"
+Homepage = "https://raygilbert.github.io/agent-greenflag/"
+Source = "https://github.com/raygilbert/agent-greenflag"
+Documentation = "https://raygilbert.github.io/agent-greenflag/docs/RULES.html"
+Changelog = "https://github.com/raygilbert/agent-greenflag/blob/main/CHANGELOG.md"
+Issues = "https://github.com/raygilbert/agent-greenflag/issues"
 
 [project.scripts]
 greenflag = "agent_greenflag.cli:main"
