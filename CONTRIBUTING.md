@@ -1,37 +1,20 @@
-# Contributing to agent-greenflag
+# Contributing to Agent Greenflag
 
-Thank you for helping. Bug reports, fixes, new eval cases and documentation improvements are all welcome.
+[Open an issue](https://github.com/raygilbert/agent-greenflag/issues/new/choose) to report a problem, suggest a feature, propose an evaluation or improve the documentation. Public pull requests are disabled, including for small fixes. You can still inspect, fork and test the [Apache 2.0 licensed source](LICENSE).
 
-## Before you start
+## Report security concerns privately
 
-For anything larger than a small fix, please open an issue first and describe what you want to change and why. That way we can agree on the approach before you spend time on it.
+If a rule fails to block a call, an error allows an action, or a proof appears incorrect, [report it privately](https://github.com/raygilbert/agent-greenflag/security/advisories/new). See [SECURITY.md](SECURITY.md) for other examples. If you are unsure, start privately.
 
-## Set up and run the checks
+## Make a report useful
 
-You need Python 3.11 or newer and [uv](https://docs.astral.sh/uv/).
+Search [existing issues](https://github.com/raygilbert/agent-greenflag/issues) first. Use synthetic data. Keep credentials, personal information, customer data and production traces out of reports.
 
-```
-uv sync
-uv run ruff check .
-uv run ruff format --check .
-uv run mypy .
-uv run pytest
-uv run python -m evals --tier fast --known-bad
-```
+- **Bugs and integrations**. Include versions, how you ran Greenflag, the smallest reproducible example and the expected and actual results.
+- **Features**. Describe the workflow, the limitation and what a successful outcome would look like.
+- **Evaluation scenarios**. Give the rule, an ordered sequence of tool calls and the expected decision at each step. Include a legitimate workflow that should still succeed.
+- **Documentation**. Link to the page and identify the confusing passage or missing example.
 
-A pull request should pass all five. The eval run takes a few minutes on a fast laptop and longer elsewhere. On a slow machine, E13 can fail because the prover runs out of time: add `--prover-timeout 300` and say in the pull request that you did.
+## How changes ship
 
-Please follow these rules, which keep the checks meaningful:
-
-- Do not silence a check. That means no `# noqa`, no `# type: ignore`, and no loosening of the ruff, mypy or pytest settings. If a check is wrong, open an issue and explain why.
-- Add dependencies with `uv add` so that `uv.lock` stays in step.
-- Do not change `evals/` and `src/` in the same pull request. The evals are the measure of whether the code works, so a change that edits both the code and the test it is judged by cannot be trusted on its own. Change the evals first in one pull request, then the code in another.
-- Add a test for every bug you fix.
-
-## How pull requests are handled
-
-agent-greenflag is developed in a separate working repository and released here. When a pull request is approved and merged here, the maintainer carries your commit into the working repository with your name, email and date unchanged, and it ships in the next release. Your commit stays in this repository's history, and the release notes in [CHANGELOG.md](CHANGELOG.md) describe what changed.
-
-## License
-
-agent-greenflag is licensed under [Apache 2.0](LICENSE). By opening a pull request you agree that your contribution is licensed under the same terms.
+Greenflag decides which actions an agent may take. Maintainers review reports and implement accepted changes in a private working repository so every change follows the same review and verification process. The public repository contains the released source. When a report leads to a release, maintainers link the issue to the release and credit the reporter unless they prefer to remain anonymous.

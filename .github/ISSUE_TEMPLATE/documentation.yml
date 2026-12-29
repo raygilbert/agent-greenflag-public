@@ -1,0 +1,27 @@
+name: Documentation correction
+description: Identify unclear instructions or a missing example.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        We accept issues only. Public pull requests are disabled.
+        [Report security concerns privately](https://github.com/raygilbert/agent-greenflag/security/advisories/new), including bypasses and incorrect proofs.
+        Use synthetic data only. Omit secrets, personal information and real traces.
+  - type: textarea
+    id: detail-1
+    attributes:
+      label: "Page link and section"
+    validations:
+      required: true
+  - type: textarea
+    id: detail-2
+    attributes:
+      label: "What is confusing or missing?"
+    validations:
+      required: true
+  - type: textarea
+    id: detail-3
+    attributes:
+      label: "What should the reader learn?"
+    validations:
+      required: true

@@ -1,0 +1,27 @@
+name: Feature request
+description: Describe a workflow Greenflag should support.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        We accept issues only. Public pull requests are disabled.
+        [Report security concerns privately](https://github.com/raygilbert/agent-greenflag/security/advisories/new), including bypasses and incorrect proofs.
+        Use synthetic data only. Omit secrets, personal information and real traces.
+  - type: textarea
+    id: detail-1
+    attributes:
+      label: "What are you trying to do?"
+    validations:
+      required: true
+  - type: textarea
+    id: detail-2
+    attributes:
+      label: "What limits you today?"
+    validations:
+      required: true
+  - type: textarea
+    id: detail-3
+    attributes:
+      label: "How would you verify success?"
+    validations:
+      required: true

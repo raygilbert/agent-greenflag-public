@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a vulnerability privately
+    url: https://github.com/raygilbert/agent-greenflag/security/advisories/new
+    about: Use private reporting for suspected bypasses, fail-open behavior and incorrect proofs.
