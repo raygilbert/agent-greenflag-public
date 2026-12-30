@@ -518,3 +518,71 @@ class TestDocumentedExamples:
             code, out, err = _discover(capsys, *words)
             assert (code, err) == (0, ""), words
             assert out.count("  - name: ") >= 2
+
+
+@pytest.mark.parametrize("source", ["--json-schema", "--mcp-tools", "--openapi"])
+@pytest.mark.parametrize("shape", ["root", "nested", "reference", "empty", "control"])
+def test_required_without_property(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], source: str, shape: str
+) -> None:
+    properties = {"order": {"type": "string"}}
+    target: dict[str, object] = {
+        "type": "object",
+        "properties": properties,
+        "required": ["order", "amount"],
+    }
+    schema = target
+    pointer = "/required/1"
+    field = "amount"
+    if shape == "control":
+        properties["amount"] = {"type": "integer"}
+    if shape in {"nested", "empty"}:
+        if shape == "empty":
+            target.pop("properties")
+        schema = {
+            "type": "object",
+            "properties": {"details": target, "id": {"type": "integer"}},
+            "required": ["details", "id"],
+        }
+        pointer = "/properties/details" + pointer
+        field = "details.amount"
+    if shape == "reference":
+        schema = {"$ref": "#/$defs/item"}
+        if source != "--openapi":
+            schema["$defs"] = {"item": target}
+        pointer = "/$defs/item" + pointer
+    if source == "--json-schema":
+        path = tmp_path / "refund.json"
+        path.write_text(json.dumps(schema))
+    elif source == "--mcp-tools":
+        path = _mcp(tmp_path, {"name": "refund", "inputSchema": schema})
+    else:
+        body = {"required": True, "content": {"application/json": {"schema": schema}}}
+        post = {
+            "operationId": "refund",
+            "requestBody": body,
+            "responses": {"204": {"description": "done"}},
+        }
+        spec: dict[str, object] = {"paths": {"/r": {"post": post}}}
+        if shape == "reference":
+            spec["$defs"] = {"item": target}
+        path = _openapi(tmp_path, spec)
+    args = (source, str(path))
+    if shape == "control":
+        code, out, err = _discover(capsys, *args)
+        assert (code, err) == (0, "")
+        assert _model(out, tmp_path)["refund"][0] == REFUND_ARGS
+        return
+    destination = tmp_path / "tools.yaml"
+    destination.write_text("keep me")
+    code, out, err = _discover(capsys, *args, "--out", str(destination), "--force")
+    assert (code, out, destination.read_text()) == (2, "", "keep me")
+    assert "refund" in err
+    assert pointer in err
+    assert field in err
+    code, out, err = _discover(capsys, *args, "--allow-lossy")
+    assert code == 1
+    assert "untyped" in err
+    assert pointer in err
+    assert field in err
+    assert field not in _model(out, tmp_path)["refund"][0]

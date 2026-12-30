@@ -495,7 +495,7 @@ class TestCollection:
     ) -> None:
         rules = _write(tmp_path, "rules/policy.dw", REFUND_RULES)
         for name in ("b/z.yml", "a.yaml", "b/a.yaml", "c.txt"):
-            _write(tmp_path, f"policy-tests/{name}", HEAD + VALID_CASE)
+            _write(tmp_path, f"policy-tests/{name}", HEAD + VALID_CASE.replace("ok", name))
         code, document = _json([str(tmp_path / "policy-tests"), "--rules", str(rules)], capsys)
         assert code == 0
         files = [str(r["file"]).rsplit("policy-tests/", 1)[1] for r in _results(document)]
@@ -626,3 +626,37 @@ class TestInitWritesTheStarterSuite:
         assert "refusing to overwrite existing policy-tests/refunds.yaml" in capsys.readouterr().err
         assert (tmp_path / "policy-tests" / "refunds.yaml").read_text() == "mine"
         assert sorted(p.name for p in tmp_path.iterdir()) == ["policy-tests"]
+
+
+def test_duplicate_names_across_files_stop_before_execution(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rules = _write(tmp_path, "rules/policy.dw", REFUND_RULES)
+    folder = tmp_path / "policy-tests"
+    suite = HEAD + VALID_CASE + VALID_CASE.replace("ok", "second")
+    first = _write(folder, "a.yaml", suite)
+    other = _write(folder, "nested/copy.yml", "\n" + suite)
+    args = ["--rules", str(rules)]
+    for path in (first, other):
+        assert _run([str(path), *args], capsys)[0] == 0
+
+    def unexpected(*args: object) -> None:
+        pytest.fail("invalid collection executed a scenario")
+
+    monkeypatch.setattr(command, "run_suite", unexpected)
+    errors = [
+        f"{other}:4: duplicate scenario name 'ok' (first at {first}:3)",
+        f"{other}:7: duplicate scenario name 'second' (first at {first}:6)",
+    ]
+    for output in ("json", "text"):
+        invocation = [str(folder), *args, "--format", output]
+        code, out, err = _run(invocation, capsys)
+        assert code == 2
+        assert _run(invocation, capsys) == (code, out, err)
+        if output == "json":
+            assert not err
+            assert json.loads(out)["errors"] == errors
+            assert json.loads(out)["results"] == []
+        else:
+            assert not out
+            assert err.splitlines() == [f"greenflag test: {error}" for error in errors]

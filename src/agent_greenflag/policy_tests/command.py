@@ -71,6 +71,7 @@ def run_test(args: Sequence[str]) -> int:
         return _invalid([str(err)], as_json)
     suites: list[Suite] = []
     errors: list[str] = []
+    first_seen: dict[str, str] = {}
     for path in files:
         try:
             suite = load_suite(path, _shown(path))
@@ -78,6 +79,15 @@ def run_test(args: Sequence[str]) -> int:
         except SuiteError as err:
             errors.append(str(err))
             continue
+        for case in suite.cases:
+            location = f"{suite.source}:{case.line}"
+            if case.name in first_seen:
+                errors.append(
+                    f"{location}: duplicate scenario name {case.name!r} "
+                    f"(first at {first_seen[case.name]})"
+                )
+            else:
+                first_seen[case.name] = location
         suites.append(suite)
     if errors:
         return _invalid(errors, as_json)

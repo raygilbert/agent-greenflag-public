@@ -142,6 +142,15 @@ class Mapper:
                 f"{label}: required is not a list of names",
             )
             return
+        for index, name in enumerate(required):
+            if name not in properties:
+                missing = ".".join((*parts, name))
+                self._note(
+                    kinds.UNTYPED,
+                    document,
+                    at + pointer("required", index),
+                    f"required field {missing!r} has no property definition",
+                )
         for name in sorted(properties):
             child_at = at + pointer("properties", name)
             child_parts = (*parts, name)
@@ -227,7 +236,6 @@ class Mapper:
                 self._note(
                     kinds.OPEN_OBJECT, document, at, f"field {name!r} has no declared properties"
                 )
-                return
             self._extra_keywords(document, schema, at, f"field {name!r}", _OBJECT_HANDLED)
             self._properties(document, schema, at, parts, refs, fields, all_required=True)
             return

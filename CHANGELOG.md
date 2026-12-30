@@ -4,6 +4,12 @@ Each release of agent-greenflag is listed here, newest first. The version in `py
 
 See [implementation status and remaining limits](STATUS.md) for the first six public reports.
 
+## 0.3.5 (2026-12-30)
+
+- `greenflag discover` now reports required fields missing from schema properties, including nested and referenced definitions. It preserves existing output by default. Use `--allow-lossy` to omit these fields with a warning and exit code 1.
+- `greenflag test` now rejects duplicate scenario names across files before any scenario runs. Text and JSON errors identify both file locations.
+- Community contributions now use issue forms. Please report security concerns privately.
+
 ## 0.3.4 (2026-12-28)
 
 - Added an animated README demonstration showing how Greenflag detects a refund policy regression, produces a counterexample and verifies the corrected rule.

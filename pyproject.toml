@@ -1,6 +1,6 @@
 [project]
 name = "agent-greenflag"
-version = "0.3.4"
+version = "0.3.5"
 description = "Open-source AI agent guardrails for MCP, Claude Code and Python. Enforce stateful rules and verify policies with Z3."
 readme = "README.md"
 requires-python = ">=3.11"
